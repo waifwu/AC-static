@@ -9,6 +9,8 @@
 #   make title         unattended run to frame 1300; dumps frames 300 and 1200 and diffs
 #                      them against the reference screenshots (REF_SHOTS=...)
 #   make compare       compare the HLE call log with a Wine relay trace (REF_TRACE=...)
+#   make refused       check that no instruction the lifter refused can be reached without a
+#                      CPU feature the runtime denies (tools/refused_reach.py, after make gen)
 #   make all           gen + build + run
 #   make wasm          compile out/gen + runtime with Emscripten into out/web/ (the page
 #                      web/play.html loads it); WASM_MODE=jspi (default) or asyncify
@@ -49,7 +51,7 @@ GENFLAGS := $(COMMON) -O1 -Wno-unused-label -Wno-unused-variable -Wno-unused-but
             -Wno-parentheses-equality -Wno-tautological-compare -Wno-unused-value
 RTFLAGS := $(COMMON) -O2 -Wall -Wextra -Wno-unused-parameter $(SDL_CFLAGS)
 
-.PHONY: all venv gen build run title compare clean wasm wasm-all wasm-node wasm-clean
+.PHONY: all venv gen build run title compare refused clean wasm wasm-all wasm-node wasm-clean
 
 all: gen
 	$(MAKE) build
@@ -61,6 +63,10 @@ venv:
 gen:
 	@test -n "$(GAME_DIR)" || (echo "set GAME_DIR to the folder holding mbacPC.exe" && false)
 	$(PY) -m mbrecomp --exe "$(GAME_DIR)/mbacPC.exe" --out $(OUT)/gen $(if $(GHIDRA),--ghidra "$(GHIDRA)")
+
+refused:
+	@test -n "$(GAME_DIR)" || (echo "set GAME_DIR to the folder holding mbacPC.exe" && false)
+	$(PY) tools/refused_reach.py "$(GAME_DIR)/mbacPC.exe" $(OUT)/gen seeds.txt
 
 build: $(OUT)/mbac_native
 

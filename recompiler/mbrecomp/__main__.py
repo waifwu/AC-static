@@ -269,14 +269,23 @@ def discover_program(pe, seed_file, ghidra, use_data_pointers, log):
 
 def compute_ret_flags(ctx, funcs, entries):
     """Flags each function must hand back through cpu.flags at its ret: a caller branches on
-    them right after calling it (fixpoint over callers and tail calls)."""
+    them right after calling it (fixpoint over callers and tail calls).
+
+    The same pass fills ctx.entry_flags, the other direction: flags a function reads before
+    setting any, which its direct callers and tail jumps hand over in cpu.flags. Each feeds
+    the other (a flag one callee returns can be the flag the next callee reads), so they
+    share the fixpoint."""
     ret_flags = {}
-    ctx.ret_flags = ret_flags            # FuncLifter reads it while the fixpoint runs
+    entry_flags = {}
+    ctx.ret_flags = ret_flags            # FuncLifter reads both while the fixpoint runs
+    ctx.entry_flags = entry_flags
     for _ in range(10):
-        before = dict(ret_flags)
+        before = (dict(ret_flags), dict(entry_flags))
         for e in entries:
             fl = FuncLifter(ctx, funcs[e])
             fl.liveness()
+            if fl.entry_live:
+                entry_flags[e] = entry_flags.get(e, 0) | fl.entry_live
             for a, (t, bits) in fl.flags_after_call.items():
                 if t in ctx.func_entries:
                     ret_flags[t] = ret_flags.get(t, 0) | bits
@@ -284,7 +293,7 @@ def compute_ret_flags(ctx, funcs, entries):
             for t in funcs[e].tails:
                 if t in ctx.func_entries:
                     ret_flags[t] = ret_flags.get(t, 0) | ret_flags[e]
-        if ret_flags == before:
+        if (ret_flags, entry_flags) == before:
             break
     return ret_flags
 

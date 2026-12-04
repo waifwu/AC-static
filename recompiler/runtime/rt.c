@@ -346,16 +346,19 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
 /* ------------------------------------------------------------------ CPU misc */
 void hle_cpuid(uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d)
 {
-    /* What the game reads (all CPUID uses are the information routines at 0x416e90-0x416f48;
-     * none selects a code path):
-     *  - leaf 0: vendor "GenuineIntel" (reference Debug.txt);
-     *  - leaf 1: EAX family 6 model 12 stepping 0 (Debug.txt); EDX bit 4 (TSC) gates the
-     *    clock measurement 0x4172f0 ("CPU Clock: 1.00x GHz" on the reference's system page);
-     *  - leaf 0x80000000 / 0x80000001: when extended leaves exist (as on the Rosetta/Wine
-     *    reference), 0x416f10 takes the feature list from 0x80000001.EDX. An x86-64 Intel
-     *    CPU reports SYSCALL (11), NX (20) and LM (29) there; the game's name table
-     *    (0x47af28) is off by one from bit 4 and has empty names for 20 and 29, so this
-     *    prints exactly the reference's single line "Memory Type Range Registers". */
+    /* A plain x87 CPU: no MMX, SSE, SSE2 or 3DNow!. The values are the ReACT port's, and here
+     * they carry weight: the lifter refuses all vector code in mbacPC.exe, and that code is
+     * dead only because of what this routine and IsProcessorFeaturePresent (hle_kernel32.c)
+     * answer. `make refused` (tools/refused_reach.py) checks it and lists what it relies on.
+     * Who asks, in this exe:
+     *  - the statically linked D3DX maths: 0x465c8e (leaf 1 EDX bit 23, MMX), 0x465d63 (leaf 1
+     *    EDX bits 25 and 26, SSE and SSE2) and 0x466e4f (those, and leaf 0x80000001 EDX bits
+     *    22, 30 and 31 for AMD's MMX extensions and 3DNow!);
+     *  - the C runtime: 0x490293 (leaf 1 EDX bit 26, SSE2 maths);
+     *  - the game itself: 0x40bfc7 (leaf 1 EAX, the CPU's family and model) and 0x40c18e. What
+     *    it does with them has not been traced; it has no vector code of its own.
+     * Leaf 0 says "GenuineIntel", leaf 1 EAX family 6 model 12; EDX has FPU and TSC only.
+     * Extended leaves exist (as on the Rosetta/Wine reference) with SYSCALL, NX and LM. */
     uint32_t leaf = *a;
     if (leaf == 0) {
         *a = 1;

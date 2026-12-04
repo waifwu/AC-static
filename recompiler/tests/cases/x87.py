@@ -559,6 +559,7 @@ def make(rng):
     S.append(x87_snip('fsin', ['fld ' + MA], ['fsin'], rng, dev=trans, cc=0x0400))
     S.append(x87_snip('fcos', ['fld ' + MA], ['fcos'], rng, dev=trans, cc=0x0400))
     S.append(x87_snip('fptan', ['fld ' + MA], ['fptan'], rng, dev=trans, cc=0x0400))
+    S.append(x87_snip('fsincos', ['fld ' + MA], ['fsincos'], rng, dev=trans, cc=0x0400))
     S.append(x87_snip('fpatan', ['fld ' + MA, 'fld ' + MB64], ['fpatan'], rng, dev=trans))
     S.append(x87_snip('fyl2x', ['fld ' + MB64, 'fld ' + MA], ['fyl2x'], rng, dev=trans))
     S.append(x87_snip('f2xm1', ['fld ' + MA], ['f2xm1'], rng, dev=trans,
@@ -580,6 +581,8 @@ def make(rng):
     for name, setup, op, fn in (('fsin', ['fld ' + MA], ['fsin'], tr_in(1e-3, 1.5)),
                                 ('fcos', ['fld ' + MA], ['fcos'], tr_in(1e-3, 1.5)),
                                 ('fptan', ['fld ' + MA], ['fptan'], tr_in(1e-3, 1.2)),
+                                ('fsincos (cosine)', ['fld ' + MA], ['fsincos'], tr_in(1e-3, 1.5)),
+                                ('fsincos (sine)', ['fld ' + MA], ['fsincos', 'fxch st(1)'], tr_in(1e-3, 1.5)),
                                 ('fpatan', ['fld ' + MA, 'fld ' + MB64], ['fpatan'], tr_in(1e-3, 1e3, True)),
                                 ('fyl2x', ['fld ' + MB64, 'fld ' + MA], ['fyl2x'],
                                  lambda rng, pc, rc: mk_input(rng, pc, rc, a=rng.uniform(0.5, 1e6), b=rng.uniform(-4, 4)))):
@@ -608,6 +611,8 @@ def make(rng):
         S.append(sweep('fsin m32fp', ['fld dword ptr [esi]'], ['fsin'], g_f32(angle), pc, rng, nt))
         S.append(sweep('fcos m32fp', ['fld dword ptr [esi]'], ['fcos'], g_f32(angle), pc, rng, nt))
         S.append(sweep('fptan m32fp', ['fld dword ptr [esi]'], ['fptan', 'fstp st(0)'], g_f32(angle), pc, rng, n_sw))
+        S.append(sweep('fsincos m32fp, cosine', ['fld dword ptr [esi]'], ['fsincos', 'fstp st(1)'], g_f32(angle), pc, rng, nt))
+        S.append(sweep('fsincos m32fp, sine', ['fld dword ptr [esi]'], ['fsincos', 'fstp st(0)'], g_f32(angle), pc, rng, nt))
         S.append(sweep('fpatan m32fp', ['fld dword ptr [esi]', 'fld dword ptr [esi+4]'], ['fpatan'], g_2f32(pair_atan), pc,
                        rng, nt))
         S.append(sweep('fsin m32fp * m32fp', ['fld dword ptr [esi]'], ['fsin', 'fmul dword ptr [esi+4]'],

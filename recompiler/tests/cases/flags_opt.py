@@ -184,6 +184,29 @@ def make(rng):
             tail='{L}g:\ntest eax, ebx\nret 4\n.balign 16, 0xcc\n{L}f:\ncmp eax, 3\nje {L}g\nmov esi, eax\ncmp eax, ebx\nret 4'))
         S.append(Snippet('flags/call f -> set%s live (f: dec; ret)' % cc, 'flags',
                          ['call {L}f', 'set%s al' % cc], inputs(rng, 24), tail='{L}f:\nsub eax, ebx\nret'))
+    # flags handed into a callee that branches on them before setting any: straight from a
+    # setter, from the callee before it (mbacPC.exe's C runtime at 0x48abd6: one call tests
+    # the argument for NaN/infinity, the next one starts with `push edx; fstcw; je`), and
+    # across a conditional jump into another function
+    callee = '{L}f:\npush edx\nfstcw word ptr [esp]\npop edx\nj%s {L}u\nmov edi, 1\nret\n{L}u:\nmov edi, 2\nret'
+    for form, asm, defined in SETTERS[:40:3]:
+        for cc in CCS:
+            if CC_READS[cc] & ~defined:
+                continue
+            S.append(Snippet('flags/%s; call f (f: j%s first)' % (form, cc), 'flags', unwrapped(
+                [asm, 'call {L}f']), inputs(rng, 16), wrap=False, tail=callee % cc))
+    for cc in CCS:
+        S.append(Snippet('flags/call g; call f (g: cmp; ret, f: j%s first)' % cc, 'flags', unwrapped(
+            ['call {L}g', 'call {L}f']), inputs(rng, 16), wrap=False,
+            tail='{L}g:\ncmp eax, ebx\nret\n.balign 16, 0xcc\n' + callee % cc))
+        # f is called directly first (which makes it a function and leaves its answer in esi),
+        # then entered by a jump out of h: edi is f's answer to h's flags
+        S.append(Snippet('flags/call f; call h (h: cmp; jne f (tail call), f: j%s first)' % cc, 'flags', unwrapped(
+            ['cmp ecx, edx', 'call {L}f', 'mov esi, edi', 'call {L}h']), inputs(rng, 16), wrap=False,
+            tail='{L}h:\ncmp eax, ebx\njne {L}f\nmov edi, 3\nret\n.balign 16, 0xcc\n' + callee % cc))
+        S.append(Snippet('flags/call f; call h (h: cmp; mov; jmp f (tail call), f: j%s first)' % cc, 'flags', unwrapped(
+            ['cmp ecx, edx', 'call {L}f', 'mov esi, edi', 'call {L}h']), inputs(rng, 16), wrap=False,
+            tail='{L}h:\ncmp eax, ebx\nmov ebp, eax\njmp {L}f\n.balign 16, 0xcc\n' + callee % cc))
     # a loop counter set long before its branch, with x87 code in between (the shape of the
     # game's vertex loops: dec/cmp, then dozens of fld/fadd/fstp, then jne/jg)
     x87blk = ['fld dword ptr ds:[%#x]' % OPS, 'fld st(0)', 'fadd st, st(1)', 'fstp dword ptr ds:[%#x]' % (OPS + 4),

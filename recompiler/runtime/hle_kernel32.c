@@ -977,7 +977,9 @@ static uint32_t k_GetProcAddress(HleCtx *c)
     return t;
 }
 
-static uint32_t k_IsProcessorFeaturePresent(HleCtx *c) { (void)c; return 0; } /* as the reference */
+/* 0 for every feature. D3DX asks for 6 (SSE) and 7 (3DNow!) before installing vector routines
+ * the lifter refuses, and the C runtime asks for 0 (FDIV errata): see hle_cpuid in rt.c. */
+static uint32_t k_IsProcessorFeaturePresent(HleCtx *c) { (void)c; return 0; }
 
 static uint32_t k_OutputDebugStringA(HleCtx *c) { (void)c; return 0; }
 

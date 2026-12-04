@@ -702,6 +702,15 @@ void hle_frame_report(FILE *f)
     hle_gfx_stats(s, sizeof s);
     fprintf(f, "  frames: %u; %s\n", frame_no, s);
     hle_heap_report(f);
+    {
+        uint32_t mode = rd32(GAME_D3DX_CPU_MODE), use = rd32(GAME_CRT_USE_SSE2), has = rd32(GAME_CRT_HAS_SSE2),
+                 fdiv = rd32(GAME_CRT_FDIV_BUG);
+        int plain = (mode == 0u || mode == 0xffffu) && !use && !has && fdiv != 1u;
+        fprintf(f, "  CPU-specific code: D3DX mode %s, C runtime SSE2 %u/%u, FDIV workaround %u: %s\n",
+                mode == 0xffffu ? "not asked yet" : mode == 0u ? "plain x87" : mode == 1u ? "3DNow!" : mode == 2u ? "SSE2"
+                : mode == 3u ? "SSE" : "?", has, use, fdiv,
+                plain ? "plain x87 throughout" : "CODE THE LIFTER REFUSED HAS BEEN SELECTED");
+    }
     hle_views_report(f);
     hle_fast_report(f);
     thr_report(f);

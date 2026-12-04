@@ -81,6 +81,8 @@ class FuncLifter:
         self.addrs = sorted(fn.insns)
         self.need_labels = set()
         self.ret_flags = ctx.ret_flags.get(fn.entry, 0) if hasattr(ctx, 'ret_flags') else 0
+        # callee entry -> flags it reads before setting them (see compute_ret_flags)
+        self.entry_flags = getattr(ctx, 'entry_flags', {})
 
     # ---------------------------------------------------------------- naming
     @staticmethod
@@ -115,10 +117,13 @@ class FuncLifter:
         """(read, killed) arithmetic flag sets for liveness."""
         m = ins.mnemonic
         if ins.flow_control in (FC.CALL, FC.INDIRECT_CALL):
-            return 0, ARITH                      # callee defines flags (passed back via cpu.flags if needed)
+            # the callee defines flags (passed back via cpu.flags if needed); a direct callee
+            # that reads flags before setting any gets them from us, also via cpu.flags
+            t = ins.near_branch_target if ins.flow_control == FC.CALL else None
+            return self.entry_flags.get(t, 0), ARITH
         if ins.flow_control == FC.RETURN:
             return self.ret_flags, 0             # flags some caller branches on after calling us
-        rd = ins.rflags_read & ARITH
+        rd = (ins.rflags_read & ARITH) | self.tail_reads(ins)
         mod = ins.rflags_modified & ARITH
         if m in (M.SHL, M.SAL, M.SHR, M.SAR, M.ROL, M.ROR, M.RCL, M.RCR) and ins.op_count > 1 and \
                 ins.op1_kind == OK.REGISTER:
@@ -130,6 +135,14 @@ class FuncLifter:
         if m == M.PUSHFD or m == M.PUSHF:
             return ARITH, 0
         return rd, mod
+
+    def tail_reads(self, ins):
+        """Flags a jump out of this function hands to the function it lands in."""
+        if ins.flow_control in (FC.UNCONDITIONAL_BRANCH, FC.CONDITIONAL_BRANCH):
+            t = ins.near_branch_target
+            if t in self.fn.tails or t not in self.fn.insns:
+                return self.entry_flags.get(t, 0)
+        return 0
 
     def liveness(self):
         fn = self.fn
@@ -152,8 +165,12 @@ class FuncLifter:
                     live_in[a] = li
                     changed = True
         self.live_in, self.live_out = live_in, live_out
-        if live_in[fn.entry] & ARITH:
-            self.warnings.append('flags %s live at function entry' % self.flagstr(live_in[fn.entry]))
+        # Flags read before any is set: direct callers and tail jumps hand them over in
+        # cpu.flags. A caller through a pointer does not, hence the warning.
+        self.entry_live = live_in[fn.entry] & ARITH
+        if self.entry_live:
+            self.warnings.append('flags %s live at function entry (taken from direct callers; an indirect '
+                                 'caller passes none)' % self.flagstr(live_in[fn.entry]))
         # flags live right after a call: direct callees hand them back through cpu.flags
         self.flags_after_call = {}
         for a in self.addrs:
@@ -337,7 +354,7 @@ class FuncLifter:
         """Flags this instruction must materialize into the flag locals."""
         nxt = self.fused_consumer.get(a)
         if nxt is not None:
-            return self.live_out[nxt]
+            return self.live_out[nxt] | self.tail_reads(self.fn.insns[nxt])
         return self.live_out[a]
 
     def find_fusions(self):
@@ -469,6 +486,8 @@ class FuncLifter:
                 '    (void)cf; (void)pf; (void)af; (void)zf; (void)sf; (void)of; (void)fa; (void)fb; (void)fr; (void)cin;',
                 '    ENTER_FN(0x%xu);' % fn.entry,
                 '    SYNC_IN();']
+        if self.entry_flags.get(fn.entry):
+            head.append('    FLAGS_FROM_CPU();')
         # Blocks are emitted in address order. A function that pulls in code below its entry
         # (a jump into another function's body, e.g. `mov ecx,obj; jmp ctor_body`) must still
         # start at the entry, not at the lowest-address block.
@@ -492,7 +511,7 @@ class FuncLifter:
         fn = self.fn
         if t in fn.tails or t not in fn.insns:
             if t in self.ctx.func_entries:
-                return 'SYNC_OUT(); %s(); return;' % self.fname(t)
+                return '%sSYNC_OUT(); %s(); return;' % ('FLAGS_TO_CPU(); ' if self.entry_flags.get(t) else '', self.fname(t))
             return 'SYNC_OUT(); jump_indirect(0x%xu, 0x%xu); return;' % (t, self.cur)
         return 'goto %s;' % self.label(t)
 
@@ -507,6 +526,8 @@ class FuncLifter:
         if ins.flow_control == FC.CALL:
             t = ins.near_branch_target
             if t in self.ctx.func_entries:
+                if self.entry_flags.get(t):
+                    push = 'FLAGS_TO_CPU(); ' + push
                 self.emit('%s %s();%s' % (push, self.fname(t), after))
             else:
                 self.emit('%s call_indirect(0x%xu, 0x%xu);%s' % (push, t, a, after))
@@ -1230,6 +1251,10 @@ class FuncLifter:
     def i_fsin(self, a, ins): self.emit('ST(0) = sin(ST(0)); cpu.fsw &= ~0x0400u;')
     def i_fcos(self, a, ins): self.emit('ST(0) = cos(ST(0)); cpu.fsw &= ~0x0400u;')
     def i_fptan(self, a, ins): self.emit('ST(0) = tan(ST(0)); cpu.fsw &= ~0x0400u; fpush(1.0);')
+    # fsincos: ST(0) becomes the sine and the cosine is pushed (so the cosine ends up in ST(0)).
+    # mbacPC.exe has it in five routines of its statically linked D3DX maths.
+    def i_fsincos(self, a, ins):
+        self.emit('{ double t_ = ST(0); ST(0) = sin(t_); cpu.fsw &= ~0x0400u; fpush(cos(t_)); }')
     def i_fpatan(self, a, ins): self.emit('ST(1) = atan2(ST(1), ST(0)); fpop();')
     def i_fyl2x(self, a, ins): self.emit('ST(1) = ST(1) * log2(ST(0)); fpop();')
     # 2^x - 1 as expm1(x ln 2): exp2(x) - 1.0 cancels for small |x| (x87 keeps full relative accuracy)

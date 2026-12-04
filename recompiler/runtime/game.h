@@ -19,6 +19,15 @@
 #define GAME_DATA_LO    0x004b0000u   /* .data, 0x49b358 bytes (memory hashes cover it) */
 #define GAME_DATA_HI    0x0094b358u
 
+/* What the exe's two statically linked libraries concluded about the CPU. The lifter refuses
+ * their MMX, 3DNow!, SSE and SSE2 code, and the runtime's CPU answers (hle_cpuid in rt.c,
+ * IsProcessorFeaturePresent in hle_kernel32.c) are meant to keep all of it unselected: see the
+ * README, "Refused instructions". The run report prints these so that a run shows it. */
+#define GAME_D3DX_CPU_MODE    0x004b5388u   /* 0xffff not asked yet, 0 plain x87, 1 3DNow!, 2 SSE2, 3 SSE */
+#define GAME_CRT_USE_SSE2     0x0094b210u   /* nonzero: the C runtime's maths take their SSE2 branch */
+#define GAME_CRT_HAS_SSE2     0x0094b214u
+#define GAME_CRT_FDIV_BUG     0x00945770u   /* 1: divisions take the Pentium FDIV workaround */
+
 /* Guest functions taken over by hand-written code (rt.h RT_IS_OVERRIDE, hle_frame.c, hle_fast.c).
  * None yet: with GAME_FN_LIMITER 0 the game's own frame limiter runs as lifted. */
 #define GAME_FN_LIMITER       0u   /* ReACT: 0x40f8a0 */
