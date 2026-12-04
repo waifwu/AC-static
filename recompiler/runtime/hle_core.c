@@ -301,7 +301,6 @@ static const struct { const HleDef *defs; const size_t *count; } modules[] = {
     { hle_kernel32, &hle_kernel32_count },
     { hle_user32, &hle_user32_count },
     { hle_misc, &hle_misc_count },
-    { hle_ddraw, &hle_ddraw_count },
 };
 
 const HleDef *hle_find(const char *dll, const char *name)

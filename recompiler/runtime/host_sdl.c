@@ -4,6 +4,8 @@
 #include "host.h"
 
 #include <SDL.h>
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +65,29 @@ int host_init(int w, int h)
 }
 
 void host_swap(void) { SDL_GL_SwapWindow(win); }
+
+uint8_t *host_window_read(int *w, int *h)
+{
+    if (!win) return NULL;
+    int dw, dh;
+    GLint was;
+    SDL_GL_GetDrawableSize(win, &dw, &dh);
+    uint8_t *px = malloc((size_t)dw * (size_t)dh * 4), *row = malloc((size_t)dw * 4);
+    if (!px || !row) { free(px); free(row); return NULL; }
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &was);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)was);
+    for (int y = 0; y < dh / 2; y++) { /* GL rows run from the bottom */
+        uint8_t *a = px + (size_t)y * dw * 4, *b = px + (size_t)(dh - 1 - y) * dw * 4;
+        memcpy(row, a, (size_t)dw * 4); memcpy(a, b, (size_t)dw * 4); memcpy(b, row, (size_t)dw * 4);
+    }
+    free(row);
+    *w = dw; *h = dh;
+    return px;
+}
 
 void *host_sdl_window(void) { return win; }
 

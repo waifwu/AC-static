@@ -1,4 +1,4 @@
-/* ADVAPI32, OLE32, WINMM, DSOUND and DINPUT8/DINPUT HLE (DDRAW: hle_ddraw.c).
+/* ADVAPI32, OLE32, WINMM, DSOUND and DINPUT8/DINPUT HLE (Direct3D 9: hle_d3d9.c, hle_d3d9_device.c).
  * COM interfaces are listed slot by slot; a slot without an implementation is a
  * logged stub that returns 0 and is reported at the end of the run. */
 #include "hle.h"

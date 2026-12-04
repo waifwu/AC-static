@@ -9,6 +9,12 @@
 #   MBAC_WINE=11 ./run_reference.sh    # Wine 11.0 from wine11/ with its own prefix11/, audio on
 #   MBAC_DIR=MBACPC_EN ./run_reference.sh # the copy with the mirror moon English v1.1 files
 #                                      # (its mbacPC.exe, reg.exe and 06.p) put over it
+#   MBAC_PROBE=1 ./run_reference.sh    # with tools/mbacprobe (frame pictures of the real game;
+#                                      # settings MBACPROBE_*, see mbacprobe.c). Its dinput8.dll
+#                                      # is copied next to the game for this run only, and the
+#                                      # three files the game rewrites (app.cfg, cfg.cfg,
+#                                      # _Ranking.dat) are put back afterwards. Output goes to
+#                                      # MBAC_PROBE_OUT (default runs/probe_<time>).
 #
 # State on 2026-11-27: the disc's mbacPC.exe starts, reads comap.dat, starts reg.exe and then
 # only waits, re-reading comap.dat once a second. reg.exe looks for the disc in a CD drive with
@@ -36,6 +42,12 @@
 # device), and the opening movie does not play: DirectShow cannot build its MPEG graph here
 # ("Failed to create filter for MPEG-I Stream Splitter") and the game goes on without it.
 # This is the working way to run the patched game on this Mac.
+#
+# Since 2026-12-04 there is also the probe (MBAC_PROBE=1, tools/mbacprobe, tools/probe_run.sh):
+# frame pictures of this run for comparison with the port's (the project README, "Against the
+# real game's pictures"). Seen with it: the game sits in its opening-movie state, drawing
+# nothing, from frame 901 until a key is pressed (MBACPROBE_KEYS=903:0x31:6 presses N), and the
+# x87 control word is 0x007f from the first frame (Direct3D's 24-bit precision).
 #
 # With MBAC_WINE=11 (same patched copy, in prefix11/): sound and DxDiag work. Wine 11's 32-bit
 # OpenGL path crashes on this Mac inside wow64cpu.dll during Direct3DCreate9 (its own 32-bit
@@ -82,6 +94,26 @@ export WINEDLLOVERRIDES="mscoree,mshtml=${MBAC_NOWINDOW:+;winemac.drv=d}"
 export WINEDEBUG="${WINEDEBUG:-err+all,-coreaudio}"
 LOG="$HERE/logs/reference_$(date +%Y%m%d_%H%M%S).log"
 echo "$LOG"
+if [ -n "${MBAC_PROBE:-}" ]; then
+    PROBE="$HERE/tools/mbacprobe/dinput8.dll"
+    [ -f "$PROBE" ] || { echo "no $PROBE: run tools/mbacprobe/build.sh" >&2; exit 1; }
+    [ ! -e "$GAME/dinput8.dll" ] || { echo "$GAME already has a dinput8.dll" >&2; exit 1; }
+    POUT="${MBAC_PROBE_OUT:-$HERE/runs/probe_$(date +%Y%m%d_%H%M%S)}"
+    mkdir -p "$POUT/game_files_before" "$POUT/game_files_after"
+    for f in app.cfg cfg.cfg _Ranking.dat; do [ ! -e "$GAME/$f" ] || cp -p "$GAME/$f" "$POUT/game_files_before/"; done
+    cp "$PROBE" "$GAME/dinput8.dll"
+    probe_cleanup() {
+        rm -f "$GAME/dinput8.dll"
+        for f in app.cfg cfg.cfg _Ranking.dat; do
+            [ ! -e "$GAME/$f" ] || cp -p "$GAME/$f" "$POUT/game_files_after/"
+            if [ -e "$POUT/game_files_before/$f" ]; then cp -p "$POUT/game_files_before/$f" "$GAME/$f"; else rm -f "$GAME/$f"; fi
+        done
+    }
+    trap probe_cleanup EXIT
+    export MBACPROBE_OUT="Z:$(printf '%s' "$POUT" | tr / '\\')"
+    WINEDLLOVERRIDES="dinput8=n,b;$WINEDLLOVERRIDES"
+    echo "$POUT"
+fi
 # Started directly. A Wine virtual desktop ("explorer /desktop=NAME,640x480 mbacPC.exe") was
 # tried on 2026-11-27 and never loaded the game with this Wine, so there is no such option.
 "$WINE" "${MBAC_EXE:-mbacPC.exe}" > "$LOG" 2>&1 &

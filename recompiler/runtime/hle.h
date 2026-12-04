@@ -67,6 +67,8 @@ void hle_set_quiet(int on);
 int hle_log_verbose(void);    /* full call logging is on (start-up frames, MBR_LOG_WINDOW) */   /* after the first frames: log each HLE entry point only for its first calls */
 void hle_frame_init(void);    /* hle_frame.c: MBR_OUT, MBR_INPUT, dumps, exit frame */
 void hle_frame_report(FILE *f);
+uint64_t hle_qpc(void);            /* hle_kernel32.c: the QueryPerformanceCounter reading of this moment */
+int hle_frame_wait(uint32_t ret);  /* k_Sleep: 1 if this was the frame limiter's Sleep and the wait is done */
 
 /* ---- guest memory helpers ---- */
 void guest_commit(uint32_t lo, uint32_t hi);
@@ -113,6 +115,7 @@ void guid_str(uint32_t a, char out[40]);
 uint32_t hle_bstr(const char *s);                /* a BSTR on the guest heap (hle_misc.c); VariantClear frees it */
 uint32_t hle_dxdiag_create(uint32_t riid, uint32_t out);   /* hle_dxdiag.c */
 uint32_t hle_Direct3DCreate9(HleCtx *c);         /* hle_d3d9.c */
+uint32_t hle_d3d9_CreateDevice(HleCtx *c);       /* hle_d3d9_device.c */
 /* The display adapter the runtime presents, the same in DxDiag and in IDirect3D9 */
 #define HLE_ADAPTER_DESCRIPTION "mbrecomp OpenGL adapter"
 #define HLE_ADAPTER_DRIVER "mbrecomp.dll"
@@ -126,7 +129,5 @@ extern const HleDef hle_user32[];
 extern const size_t hle_user32_count;
 extern const HleDef hle_misc[];
 extern const size_t hle_misc_count;
-extern const HleDef hle_ddraw[];
-extern const size_t hle_ddraw_count;
 
 unsigned long rt_trap_count(void);

@@ -5,5 +5,6 @@ These files were copied from the MELTY BLOOD ReACT port on 2026-12-04, as they w
 - `BROWSER_PORT_PLAN.md`: ReACT's plan.
 - `PROGRESS-*.md`, `recompiler-README.md`: ReACT's notes on the recompiler, graphics, sound, the wasm build and the rest.
 - `hle_fast.c`: ReACT's hand-written twins of four hot routines of its exe. Not compiled here; the stub is `recompiler/runtime/hle_fast.c`.
+- `hle_ddraw.c`: ReACT's DirectDraw 7 and Direct3D 7 layer. Not compiled here: this exe uses Direct3D 9, in `recompiler/runtime/hle_d3d9_device.c`, which was written with this file as its model.
 
 Nothing in this folder is kept in step with the ReACT repository.

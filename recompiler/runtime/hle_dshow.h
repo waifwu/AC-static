@@ -13,7 +13,7 @@ uint32_t hle_dshow_create(uint32_t riid, uint32_t ppv);
 void hle_dshow_poll(void);
 /* MBR_MOVIE_KEY test hook: extra keys held down (DIK-indexed), or NULL */
 const uint8_t *hle_dshow_keys(void);
-/* Present hook (hle_ddraw.c): while the video window is shown over the game's window,
+/* Present hook (hle_d3d9_device.c): while the video window is shown over the game's window,
  * present the movie picture instead of the game's surface. 1 if it presented. */
 int hle_dshow_present(void);
 void hle_dshow_report(void *file);

@@ -86,10 +86,10 @@ void guest_memset(uint32_t dst, uint32_t v, uint32_t n);
  * RT_IS_OVERRIDE folds to 0 in all other functions and costs nothing there. The
  * override runs with the guest stack as the caller left it ([esp] = return address)
  * and must pop the return address into cpu.ret_addr itself, like a guest `ret`.
- * In the ReACT port these were the frame limiter (hle_frame.c) and four hot loops with a
- * hand-written twin (docs/from-react/hle_fast.c). None is located in this exe yet, so the
- * test is 0 and every guest function runs as lifted; add addresses here only together with
- * their names in game.h. */
+ * Here it is the frame limiter, which hle_frame.c only watches (rt_override returns 0 and the
+ * lifted routine runs). ReACT also had four hot loops with a hand-written twin
+ * (docs/from-react/hle_fast.c); none here. Add addresses only together with their names in
+ * game.h. */
 #define RT_IS_OVERRIDE(a) (GAME_FN_LIMITER != 0u && (a) == GAME_FN_LIMITER)
 int rt_override(uint32_t a); /* 0: not taken over this time, the lifted code runs */
 

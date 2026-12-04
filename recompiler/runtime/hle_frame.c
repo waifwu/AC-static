@@ -1,15 +1,12 @@
-/* The frame loop: HLE override of the game's present + 60 Hz limiter FUN_0040f8a0
- * (BROWSER_PORT_PLAN.md §2.1), frame dumps, frames.log, and the frame-indexed
- * keyboard script.
+/* The frame loop: the hook at the game's 60 Hz limiter (see frame_hook below), frame dumps,
+ * frames.log, and the frame-indexed keyboard script.
  *
- * Frame numbering and script semantics match the Phase 0 probe
- * (port-work/tools/mbprobe/mbprobe.c), so the same scripts drive both builds and
- * frame N means the same thing: N counts calls of FUN_0040f8a0, and on frame N the
- * probe runs due script steps and dumps the render target *before* the frame is
- * presented. Key changes take effect at the game's next keyboard poll.
+ * Frame N is the Nth call of the limiter after the Direct3D device exists. On frame N the
+ * due script steps run and the back buffer is dumped *before* the frame is shown. Key changes
+ * take effect at the game's next keyboard poll.
  *
  * Environment (see README): MBR_OUT, MBR_INPUT, MBR_DUMP_AT, MBR_DUMP_EVERY,
- * MBR_EXIT_AT, MBR_HASH, MBR_HASH_RANGES, MBR_HASH_MASK, MBR_LOG_FRAMES.
+ * MBR_EXIT_AT, MBR_HASH, MBR_HASH_RANGES, MBR_HASH_MASK, MBR_LOG_FRAMES, MBR_HOST_WAIT.
  *
  * The browser build runs the same code: the page puts the script and state-set files in
  * Emscripten's in-memory file system and collects frames.log and the dumps from it. Only
@@ -36,10 +33,6 @@
 #include <unistd.h>
 
 /* All from game.h; 0 = not located in this exe yet, and each use below tests for that. */
-#define ADDR_LIMITER GAME_FN_LIMITER
-#define ADDR_FRAME_COUNTER GAME_FRAME_COUNTER  /* incremented by every limiter call */
-#define ADDR_DDRAW GAME_DDRAW_PTR              /* IDirectDraw7 (ReACT) */
-#define ADDR_LAST_HRESULT GAME_LAST_HRESULT
 #define ADDR_REPLAY_MODE GAME_REPLAY_MODE
 #define ADDR_SCENE GAME_SCENE
 #define DATA_START GAME_DATA_LO
@@ -51,10 +44,9 @@ static char out_dir[1024];
 static FILE *frames_log;
 static unsigned frame_no, exit_at, dump_every, log_frames = 3, logwin_a, logwin_b;
 static unsigned dump_at[256];
-#if defined(__EMSCRIPTEN__)
-static unsigned canvas_at[64];          /* MBR_CANVAS_AT: frames at which the canvas itself is captured after the present */
+static unsigned canvas_at[64];          /* MBR_CANVAS_AT: frames at which what is shown is captured: the browser's canvas
+                                           after the present, the native window's back buffer before its swap */
 static int canvas_at_n;
-#endif
 static unsigned dumpmem_at[256];        /* MBR_DUMPMEM_AT: frames at which MBR_DUMPMEM=ADDR:LEN[,ADDR:LEN] is dumped */
 static int dumpmem_at_n;
 static struct { uint32_t addr, len; } dumpmem_ranges[8];
@@ -411,7 +403,26 @@ int hle_gfx_init(void)
     return gfx_ready;
 }
 
-void hle_gfx_swap(void) { host_swap(); }
+/* Every picture that reaches the window goes through here: the game's frames (Present) and
+ * the movie's (hle_dshow.c). Native MBR_CANVAS_AT writes the first one of a listed frame as
+ * canvas_NNNNNN.png, at the window's own size. */
+void hle_gfx_swap(void)
+{
+#if !defined(__EMSCRIPTEN__)
+    for (int i = 0; i < canvas_at_n; i++) {
+        if (canvas_at[i] != frame_no || !frame_no) continue;
+        canvas_at[i] = 0;
+        int w, h;
+        uint8_t *px = host_window_read(&w, &h);
+        if (!px) break;
+        char path[1200];
+        snprintf(path, sizeof path, "%s/canvas_%06u.png", out_dir, frame_no);
+        if (png_write(path, w, h, 4, px) == 0) hle_log("frame %u: window (%dx%d) written to %s\n", frame_no, w, h, path);
+        free(px);
+    }
+#endif
+    host_swap();
+}
 
 /* "START<sep>LEN[<sep>GRAN]" / "START<sep>LEN[<sep>STRIDE<sep>COUNT]", as the probe parses them */
 static void add_range(char *tok, char sep)
@@ -573,13 +584,12 @@ void hle_frame_init(void)
         fputc('\n', frames_log);
     }
     if ((v = getenv("MBR_INPUT")) && *v) load_script(v);
-#if defined(__EMSCRIPTEN__)
     if ((v = getenv("MBR_CANVAS_AT"))) {
         char buf[512];
         snprintf(buf, sizeof buf, "%s", v);
         for (char *t = strtok(buf, ","); t && canvas_at_n < 64; t = strtok(NULL, ",")) canvas_at[canvas_at_n++] = (unsigned)strtoul(t, NULL, 10);
     }
-#else
+#if !defined(__EMSCRIPTEN__)
     v = getenv("MBR_WATCHDOG");
     wd_secs = v ? (unsigned)strtoul(v, NULL, 10) : (getenv("MBR_HEADLESS") && atoi(getenv("MBR_HEADLESS")) ? 20u : 0u);
     if (wd_secs) {
@@ -775,6 +785,24 @@ static void pace(int mode)
 #define SLICE_MARGIN 0.0015
 static double next_deadline;
 
+/* Native, real time: the wait ends when the game's own limiter will find its frame time passed,
+ * read from the limiter's timer (GAME_LIMITER_TIMER: +8 the counter's frequency, +0x20 the
+ * reading at the end of the limiter's last wait) and its frame time. A schedule of the host's
+ * own would run beside the game's with some fixed offset, and the limiter's spin loop would
+ * burn that offset away on a busy core every frame. */
+static void set_deadline(void)
+{
+    const double now = host_now();
+    int64_t freq = (int64_t)rd64(GAME_LIMITER_TIMER + 8);
+    uint32_t fb = rd32(GAME_FRAME_TIME);
+    float ft;
+    memcpy(&ft, &fb, 4);
+    if (freq <= 0 || !(ft > 0.0f && ft < 1.0f)) { next_deadline = now + 1.0 / hle_game_rate(); return; }
+    double done = (double)((int64_t)hle_qpc() - (int64_t)rd64(GAME_LIMITER_TIMER + 0x20)) / (double)freq;
+    double left = (double)ft - done;
+    next_deadline = now + (left > 0 ? left : 0);
+}
+
 static void frame_yield(int mode)
 {
     const HostConfig *h = host_config();
@@ -783,8 +811,8 @@ static void frame_yield(int mode)
         return;
     }
     const double period = 1.0 / hle_game_rate(), now = host_now();
-    /* the deadline pace() is about to set */
-    double end = (next_deadline == 0 || now - next_deadline > 0.25 ? now : next_deadline) + period - SLICE_MARGIN;
+    set_deadline();
+    double end = next_deadline - SLICE_MARGIN;
     while (end < now + SLICE_MIN) end += period;
     thr_yield_until(end);
 }
@@ -793,10 +821,8 @@ static void pace(int mode)
 {
     const HostConfig *h = host_config();
     if (!h || !h->pace || mode == 0) return;
-    const double period = 1.0 / hle_game_rate(); /* the launcher's game speed, 60 by default */
-    double now = host_now();
-    if (next_deadline == 0 || now - next_deadline > 0.25) next_deadline = now; /* first frame or a long stall: resync */
-    next_deadline += period;
+    double now;
+    set_deadline(); /* again: other threads may have run in frame_yield() */
     for (;;) {
         now = host_now();
         double left = next_deadline - now;
@@ -811,16 +837,87 @@ static void pace(int mode)
 }
 #endif
 
-static void frame_limiter(void)
+/* The frame hook. The game's main loop (0x44cfc9 on) renders a frame, calls its limiter
+ * (GAME_FN_LIMITER) and then Present. The limiter stays lifted: it keeps the game's own frame
+ * count, its "load" figure and the title-bar text. Two points of it are used:
+ *
+ *   its entry      frame_hook(): the frame is counted, logged, dumped and the script run, with
+ *                  the finished frame still in the back buffer and not yet shown. This is
+ *                  rt_override(), which then lets the lifted limiter run.
+ *   its Sleep(1)   hle_frame_wait(): the frame's wait. The limiter measures the time since its
+ *                  last call, sleeps 1 ms and then spins on the clock until one frame time has
+ *                  passed. The host waits here instead of sleeping 1 ms (to the display's
+ *                  refresh in the browser, to the deadline natively, by advancing the virtual
+ *                  clock in unattended runs), so the spin that follows finds the time up, or
+ *                  nearly. The browser build also shows the picture here; the game's Present
+ *                  after it then has nothing left to do (hle_d3d9_device.c).
+ *
+ * MBR_HOST_WAIT=0 leaves the wait to the game's own code (Sleep(1) and the spin) and the
+ * showing to its Present: for checking that the hook changes nothing the game computes. */
+static int frame_mode;      /* the frame at the hook waits (the game's "do not wait" byte is clear) */
+static int wait_due;        /* frame_hook() ran and its wait has not been done yet */
+
+static int host_wait(void)
 {
-    uint32_t esp = cpu.r[R_ESP];
-    uint32_t ret = rd32(esp);
-    int mode = (int)rd32(esp + 4);
-    uint32_t result = 0;
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("MBR_HOST_WAIT"); v = !(e && *e == '0'); }
+    return v;
+}
+
+static void frame_wait(void)
+{
+    const int mode = frame_mode;
 #if defined(__EMSCRIPTEN__)
     double shown = 0; /* host time at which the browser could first take this frame, when that is before its wait */
 #endif
-    if (ADDR_FRAME_COUNTER) wr32(ADDR_FRAME_COUNTER, rd32(ADDR_FRAME_COUNTER) + 1);
+    wait_due = 0;
+    if (mode) hle_clock_frame();
+#if defined(__EMSCRIPTEN__)
+    /* A paced frame in the browser goes to the canvas now, before the wait, not after it. The
+     * wait ends inside a display refresh's own callback, the keys are read right after it, and
+     * the game then computes the next frame at once, still inside that callback as a rule.
+     * Shown after its wait, that frame lay finished for a whole refresh and went to the browser
+     * with the *next* one. Unattended runs are not paced and keep the order wait, then show. */
+    const HostConfig *hc = host_config();
+    const int early = hc && hc->pace && mode != 0;
+    if (early) {
+        hle_gfx_present_backbuffer();
+        for (int i = 0; i < canvas_at_n; i++)
+            if (canvas_at[i] == frame_no) host_canvas_capture(frame_no);
+    }
+    frame_yield(mode);
+    if (early) shown = host_now();
+    pace(mode);
+    if (!early) {
+        hle_gfx_present_backbuffer();
+        for (int i = 0; i < canvas_at_n; i++)
+            if (canvas_at[i] == frame_no) host_canvas_capture(frame_no);
+    }
+    snd_frame(frame_no);
+    host_frame_mark(frame_no, 1, shown);
+#else
+    /* Natively the picture is left to the game's own Present, which follows the limiter: the
+     * wait above ends on the limiter's deadline, and anything done between here and the
+     * limiter's next clock reading would be added to every frame. */
+    frame_yield(mode);
+    pace(mode);
+    snd_frame(frame_no);
+#endif
+}
+
+/* k_Sleep asks this first: 1 = this Sleep was the limiter's, and the frame's wait is done. */
+int hle_frame_wait(uint32_t ret)
+{
+    if (!GAME_LIMITER_SLEEP_RET || ret != GAME_LIMITER_SLEEP_RET || !wait_due) return 0;
+    frame_wait();
+    return 1;
+}
+
+static void frame_hook(void)
+{
+    if (!hle_gfx_have_device()) return; /* WinMain's one call before the device exists: left alone */
+    const int mode = !rd8(GAME_LIMITER_NOWAIT);
+    frame_mode = mode;
     frame_no++;
     if (frame_no == 1) { t_start = host_now(); prof_start(); }
     log_frame(mode);
@@ -840,72 +937,29 @@ static void frame_limiter(void)
     }
     if (logwin_a && frame_no == logwin_a) { hle_log("frame %u: verbose logging on (MBR_LOG_WINDOW)\n", frame_no); hle_set_quiet(0); }
     if (logwin_a && frame_no == logwin_b + 1) { hle_log("frame %u: verbose logging off\n", frame_no); hle_set_quiet(1); }
-    if (ADDR_DDRAW && rd32(ADDR_DDRAW)) {
-        /* the original waits (pumping messages), then blits the back buffer to the window */
-        host_poll();
-        if (host_quit_requested()) {
-            static int sent;
-            if (!sent++) hle_user32_post_close();
-        }
-        if (!hle_user32_pump()) finish("WM_QUIT", 0);
-        if (mode) hle_clock_frame();
-        hle_views_frame();
-#if defined(__EMSCRIPTEN__)
-        /* A paced frame in the browser goes to the canvas now, before the wait, not after it
-         * as in the original. The wait ends inside a display refresh's own callback, the keys
-         * are read right after it (below), and the game then computes the next frame at once,
-         * still inside that callback as a rule. Presented after its wait, that frame lay
-         * finished for a whole refresh and went to the browser with the *next* one. Presented
-         * here, the browser has it for the refresh it was computed in: one refresh (16.7 ms at
-         * 60 Hz) less from a key to its picture, whenever the frame is done before the browser
-         * takes the page's picture, and never later than before.
-         * The game's own thread is inside this call from here to the old place, so it draws
-         * nothing in between. Unattended runs are not paced and keep the original order
-         * (their frame dumps and canvas captures are the same as before), as does a call that
-         * does not wait (mode 0). */
-        const HostConfig *hc = host_config();
-        const int early = hc && hc->pace && mode != 0;
-        if (early) {
-            hle_gfx_present_backbuffer();
-            for (int i = 0; i < canvas_at_n; i++)
-                if (canvas_at[i] == frame_no) host_canvas_capture(frame_no);
-        }
-        frame_yield(mode);
-        /* What the page's latency readout is told: not when the frame was drawn into the canvas
-         * but when the browser can first take it, which is when the wasm next lets go of the
-         * main thread. Between the two lies the other threads' slice (frame_yield: up to 12 ms
-         * of a loader's work during a battle load, nothing in a fight). */
-        if (early) shown = host_now();
-        pace(mode);
-        if (!early) {
-            hle_gfx_present_backbuffer();
-            for (int i = 0; i < canvas_at_n; i++)
-                if (canvas_at[i] == frame_no) host_canvas_capture(frame_no);
-        }
-        snd_frame(frame_no);
-#else
-        frame_yield(mode);
-        pace(mode);
-        hle_gfx_present_backbuffer();
-        snd_frame(frame_no);
-#endif
-        if (ADDR_LAST_HRESULT) wr32(ADDR_LAST_HRESULT, 0);
-        result = 1;
+    host_poll();
+    if (host_quit_requested()) {
+        static int sent;
+        if (!sent++) hle_user32_post_close(); /* the game's own message loop takes it from the queue */
     }
+    hle_views_frame();
     hle_input_frame(frame_no); /* controllers: latched here, where scripted keys change too */
-#if defined(__EMSCRIPTEN__)
-    host_frame_mark(frame_no, (int)result, shown);
-#endif
-    cpu.r[R_EAX] = result;
-    cpu.ret_addr = ret;
-    cpu.r[R_ESP] = esp + 4;
+    if (!host_wait()) {
+        snd_frame(frame_no);   /* the game waits and shows by itself */
+    } else {
+        wait_due = 1;
+        /* With "Increase CPU priority level" set the limiter does not sleep, only spins: there
+         * is no Sleep(1) to wait in, so the wait is done here, ahead of the limiter's own
+         * measurement (its "load" figure then counts the wait as work). */
+        if (rd32(GAME_CFG_FLAGS) & 1) frame_wait();
+    }
 }
 
 int rt_override(uint32_t a)
 {
-    if (ADDR_LIMITER && a == ADDR_LIMITER) {
-        frame_limiter();
-        return 1;
+    if (GAME_FN_LIMITER && a == GAME_FN_LIMITER) {
+        frame_hook();
+        return 0; /* the lifted limiter runs */
     }
     return hle_fast(a);
 }

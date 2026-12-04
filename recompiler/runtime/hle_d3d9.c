@@ -1,7 +1,7 @@
-/* Direct3D 9: so far only the IDirect3D9 object, which describes adapters and display modes
- * and draws nothing. The game's Startup Menu fills its lists from it. IDirect3D9::CreateDevice
- * is where the graphics layer starts, and it does not exist yet: a method without an
- * implementation stops the run with its name.
+/* Direct3D 9: the IDirect3D9 object, which describes adapters and display modes and draws
+ * nothing. The game's Startup Menu fills its lists from it. Its CreateDevice, and everything
+ * that draws, is in hle_d3d9_device.c. A method without an implementation stops the run with
+ * its name.
  *
  * Slot order and argument sizes are those of d3d9.h (mingw-w64). */
 #include "hle.h"
@@ -100,7 +100,7 @@ static const HleDef d3d_methods[] = {
     MI("CheckDeviceType", 24, d3d_CheckDeviceType), MI("CheckDeviceFormat", 28, d3d_CheckDeviceFormat),
     M("CheckDeviceMultiSampleType", 28),
     M("CheckDepthStencilMatch", 24), M("CheckDeviceFormatConversion", 20), MI("GetDeviceCaps", 16, d3d_GetDeviceCaps),
-    M("GetAdapterMonitor", 8), M("CreateDevice", 28),
+    M("GetAdapterMonitor", 8), MI("CreateDevice", 28, hle_d3d9_CreateDevice),
 };
 static ComClass cls_d3d = { D3D, d3d_methods, sizeof d3d_methods / sizeof d3d_methods[0], NULL, 0 };
 

@@ -1189,6 +1189,7 @@ static uint32_t k_ExitThread(HleCtx *c)
 
 static uint32_t k_Sleep(HleCtx *c)
 {
+    if (hle_frame_wait(c->ret)) return 0; /* the frame limiter's Sleep(1): the host waits for the frame instead */
     if (ARG(0) == 0) thr_yield();
     else thr_sleep(ARG(0));
     return 0;
@@ -1247,6 +1248,9 @@ static uint32_t k_GetSystemDefaultLangID(HleCtx *c) { (void)c; return 0x409; }
 static uint64_t now_ns(void) { return (uint64_t)(hle_clock() * 1e9); }
 
 static uint32_t k_GetTickCount(HleCtx *c) { (void)c; return 1000000u + (uint32_t)(now_ns() / 1000000u); }
+
+/* What QueryPerformanceCounter would return now, without the "one tick later" rule below. */
+uint64_t hle_qpc(void) { return now_ns() / 100u + 10000000ull; }
 
 static uint32_t k_QueryPerformanceFrequency(HleCtx *c) { wr64(ARG(0), 10000000ull); return 1; }
 /* 10 MHz on the guest clock, and every reading at least one tick after the previous one.

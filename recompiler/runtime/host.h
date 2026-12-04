@@ -58,6 +58,12 @@ int host_display_event(const void *sdl_event, uint8_t *keys); /* 1: the event wa
 void *host_sdl_window(void);
 #endif
 
+#if !defined(__EMSCRIPTEN__)
+/* Test aid: what the window is about to show (its back buffer, before the swap), as RGBA rows
+ * from the top; the caller frees it. NULL when there is no window. */
+uint8_t *host_window_read(int *w, int *h);
+#endif
+
 #if defined(__EMSCRIPTEN__)
 /* Browser only. All three suspend the calling wasm stack and return later. */
 void host_frame_wait(void);         /* until the next 60 Hz frame boundary, on a display refresh */

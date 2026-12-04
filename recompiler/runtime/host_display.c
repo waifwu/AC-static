@@ -2,7 +2,7 @@
  *
  * Two layers (recompiler/PROGRESS-fullscreen.md):
  *   - the game's own full-screen setting is DirectDraw exclusive mode with a 640x480 display
- *     mode (hle_ddraw.c). It changes the guest's view only; the guest state never depends on
+ *     mode (the Direct3D layer). It changes the guest's view only; the guest state never depends on
  *     what the host does with its window;
  *   - host fullscreen shows the frame on the whole screen, aspect-correct, with sharp or
  *     smooth scaling and optionally whole multiples only.

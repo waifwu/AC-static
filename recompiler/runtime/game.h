@@ -28,25 +28,27 @@
 #define GAME_CRT_HAS_SSE2     0x0094b214u
 #define GAME_CRT_FDIV_BUG     0x00945770u   /* 1: divisions take the Pentium FDIV workaround */
 
-/* Guest functions taken over by hand-written code (rt.h RT_IS_OVERRIDE, hle_frame.c, hle_fast.c).
- * None yet: with GAME_FN_LIMITER 0 the game's own frame limiter runs as lifted.
- * This exe's limiter is 0x44bc40 (seen running once, called from WinMain at 0x44ca1a; its other
- * two call sites, 0x44d0b8 and 0x44d0cc, were only read in the disassembly): Sleep(1) unless GAME_CFG_FLAGS bit 0, then it spins on
- * QueryPerformanceCounter until the frame time (float seconds at 0x4b2c6c, 1/60 by default) has
- * passed. It is not taken over yet: the name stays 0 until the frame hook is built on it. */
-#define GAME_FN_LIMITER       0u   /* ReACT: 0x40f8a0 */
+/* The frame limiter, where the runtime hooks a frame (hle_frame.c "The frame hook"). It is not
+ * replaced: rt.h's RT_IS_OVERRIDE only gets the runtime called at its entry, and the lifted
+ * routine then runs. The main loop calls it after rendering and before Present (0x44d0b8), or
+ * alone on a frame it does not draw (0x44d0cc); WinMain calls it once before the device exists
+ * (0x44ca1a). It sleeps 1 ms unless GAME_CFG_FLAGS bit 0, then spins on QueryPerformanceCounter
+ * until the frame time (float seconds at 0x4b2c6c, 1 / GAME_CFG_RATE) has passed, unless the
+ * byte GAME_LIMITER_NOWAIT is set, which it clears. */
+#define GAME_FN_LIMITER         0x0044bc40u
+#define GAME_LIMITER_SLEEP_RET  0x0044bcb6u   /* return address of the limiter's Sleep(1) */
+#define GAME_LIMITER_NOWAIT     0x007b866cu   /* byte: this call does not wait */
+#define GAME_LIMITER_TIMER      0x00937e70u   /* its timer object: +8 counter frequency, +0x20 the reading at
+                                                 the end of the last wait (both 64-bit) */
+#define GAME_FRAME_TIME         0x004b2c6cu   /* float: seconds per frame */
 
 /* Game variables the runtime reads or writes. */
-#define GAME_FRAME_COUNTER    0u   /* dword the limiter increments (ReACT: 0x644074). Not 0x933168:
-                                      that one counts frames within the current second */
-#define GAME_DDRAW_PTR        0u   /* ReACT's IDirectDraw7 pointer; this exe uses Direct3D 9 */
-#define GAME_LAST_HRESULT     0u   /* ReACT: 0x647dd4 */
-#define GAME_BACKBUFFER_SLOT  0u   /* ReACT's DirectDraw back-buffer slot, 0x64837c */
 #define GAME_REPLAY_MODE      0u   /* byte, logged per frame (ReACT: 0x78b605) */
 #define GAME_SCENE            0u   /* byte, logged per frame (ReACT: 0x7cae0c) */
 #define GAME_CFG_RATE         0x007b851cu   /* float, frames per second: "Detailed configuration" field
                                                1058 as its OK stores it (30 to 180, 60 by default);
                                                0x44c876 turns it into the limiter's frame time */
+#define GAME_FRAMES_IN_SECOND  0x00933168u   /* dword: frames the limiter counted in the current second */
 #define GAME_CFG_FLAGS        0x007b8524u   /* bit 0 check box 1053 (the limiter skips its Sleep),
                                                bit 1 check box 1054, bit 2 check box 1055 */
 #define GAME_CFG_EVASION      0u   /* app.cfg "Problem evasion check" as loaded (ReACT: 0xa47170) */
