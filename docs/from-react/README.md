@@ -1,0 +1,9 @@
+# Notes copied from the ReACT port
+
+These files were copied from the MELTY BLOOD ReACT port on 2026-12-04, as they were in its working tree. They describe **ReACT**, not Act Cadenza: its exe, its addresses, its measurements. They are here because comments in the copied code cite them ("plan §4.2", "PROGRESS-wasm.md"), and as a record of how each part was built there.
+
+- `BROWSER_PORT_PLAN.md`: ReACT's plan.
+- `PROGRESS-*.md`, `recompiler-README.md`: ReACT's notes on the recompiler, graphics, sound, the wasm build and the rest.
+- `hle_fast.c`: ReACT's hand-written twins of four hot routines of its exe. Not compiled here; the stub is `recompiler/runtime/hle_fast.c`.
+
+Nothing in this folder is kept in step with the ReACT repository.

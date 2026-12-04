@@ -11,7 +11,7 @@
 #define CALLBACK_RET_MAGIC 0x003FFFF0u  /* return address pushed for host-to-guest calls */
 #define EXIT_RET_MAGIC     0x003FFFE0u  /* return address of the PE entry point */
 #define IMAGE_LO           0x00400000u
-#define IMAGE_HI           0x00A63000u
+#define IMAGE_HI           0x0094F000u  /* mbacPC.exe Ver.1.03A: SizeOfImage 0x54f000 */
 /* The heap, four parts (allocators in hle_kernel32.c). Sized from measured peaks, not from
  * what Windows offers, because in the wasm build all of [0, GUEST_TOP) is one fixed block
  * the browser must find room for (PROGRESS-wasm.md, "Memory"). */

@@ -8,6 +8,7 @@
  * access inside the memory does not fault.
  */
 #pragma once
+#include "game.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -85,10 +86,12 @@ void guest_memset(uint32_t dst, uint32_t v, uint32_t n);
  * RT_IS_OVERRIDE folds to 0 in all other functions and costs nothing there. The
  * override runs with the guest stack as the caller left it ([esp] = return address)
  * and must pop the return address into cpu.ret_addr itself, like a guest `ret`.
- * 0x40f8a0 is the frame limiter (hle_frame.c); the others are hot loops with a
- * hand-written twin that leaves exactly what the lifted code leaves (hle_fast.c). */
-#define RT_IS_OVERRIDE(a) ((a) == 0x40f8a0u || (a) == 0x468810u || (a) == 0x467540u || (a) == 0x42d5f0u || (a) == 0x41ada0u)
-int rt_override(uint32_t a); /* 0: not taken over this time, the lifted code runs (hle_fast.c) */
+ * In the ReACT port these were the frame limiter (hle_frame.c) and four hot loops with a
+ * hand-written twin (docs/from-react/hle_fast.c). None is located in this exe yet, so the
+ * test is 0 and every guest function runs as lifted; add addresses here only together with
+ * their names in game.h. */
+#define RT_IS_OVERRIDE(a) (GAME_FN_LIMITER != 0u && (a) == GAME_FN_LIMITER)
+int rt_override(uint32_t a); /* 0: not taken over this time, the lifted code runs */
 
 #if defined(RT_WATCH)
 /* debug builds: -DRT_WATCH=0xADDR reports every guest function entry at which the dword

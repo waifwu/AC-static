@@ -224,7 +224,7 @@ static void snapshot_maybe(Buf *b, int k)
     FILE *f = fopen(path, "wb");
     if (!f) return;
     fwrite("MBRSNAP1", 1, 8, f);
-    snap_region(f, 0x00400000u, 0x00A63000u);
+    snap_region(f, IMAGE_LO, IMAGE_HI);
     snap_region(f, 0x01000000u, 0x01800000u);
     snap_region(f, GUEST_ARENA_LO, GUEST_ARENA_LO + 0x00400000u);
     uint32_t t[4] = { 0, 8, (uint32_t)k, b->where };
@@ -1119,14 +1119,14 @@ uint32_t snd_DirectSoundCreate8(HleCtx *c)
  * right after the frame limiter returns. With MBR_SOUND_LOG=1 each frame's requests go to
  * sound.log, so the plays that follow can be checked against them (slot = id + 100, the
  * buffer pointer at 0x6962fc + 4 * slot). */
-#define REQ_TABLE 0x00a4cd64u
+#define REQ_TABLE GAME_SOUND_REQ_TABLE /* game.h; 0 = not located yet: no request lines */
 #define REQ_COUNT 1500u
 
 void snd_frame(unsigned frame)
 {
     if (!live) return;
     snd_advance();
-    if (slog) {
+    if (slog && REQ_TABLE) {
         int any = 0;
         for (uint32_t id = 0; id < REQ_COUNT; id++)
             if (rd8(REQ_TABLE + id)) {

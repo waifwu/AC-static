@@ -24,6 +24,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "png.h"
+#include "layout.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -34,14 +35,15 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#define ADDR_LIMITER 0x0040f8a0u
-#define ADDR_FRAME_COUNTER 0x00644074u  /* incremented by every limiter call */
-#define ADDR_DDRAW 0x00647dccu          /* IDirectDraw7 */
-#define ADDR_LAST_HRESULT 0x00647dd4u
-#define ADDR_REPLAY_MODE 0x0078b605u
-#define ADDR_SCENE 0x007cae0cu
-#define DATA_START 0x00476000u
-#define DATA_END 0x00a5e41cu
+/* All from game.h; 0 = not located in this exe yet, and each use below tests for that. */
+#define ADDR_LIMITER GAME_FN_LIMITER
+#define ADDR_FRAME_COUNTER GAME_FRAME_COUNTER  /* incremented by every limiter call */
+#define ADDR_DDRAW GAME_DDRAW_PTR              /* IDirectDraw7 (ReACT) */
+#define ADDR_LAST_HRESULT GAME_LAST_HRESULT
+#define ADDR_REPLAY_MODE GAME_REPLAY_MODE
+#define ADDR_SCENE GAME_SCENE
+#define DATA_START GAME_DATA_LO
+#define DATA_END GAME_DATA_HI
 #define HASH_CHUNK 0x40000u
 
 /* ------------------------------------------------------------------ settings */
@@ -158,7 +160,7 @@ static void load_script(const char *path)
             l.op = OP_DUMPMEM;
             l.addr = (uint32_t)strtoul(a1, NULL, 0);
             l.value = (uint32_t)strtoul(a2, NULL, 0);
-            if (l.addr < 0x400000u || !l.value || l.addr + l.value > 0xa63000u) {
+            if (l.addr < IMAGE_LO || !l.value || l.addr + l.value > IMAGE_HI) {
                 fprintf(stderr, "%s:%d: dumpmem needs a range inside the exe image\n", path, lineno);
                 continue;
             }
@@ -174,7 +176,7 @@ static void load_script(const char *path)
             if (l.size == 2) l.value &= 0xffff;
             l.timeout = a3[0] ? (unsigned)strtoul(a3, NULL, 10) : 0;
             l.skip_on_timeout = !strcasecmp(a4, "skip");
-            if (l.addr < 0x400000u || l.addr >= 0xa63000u || !a2[0]) {
+            if (l.addr < IMAGE_LO || l.addr >= IMAGE_HI || !a2[0]) {
                 fprintf(stderr, "%s:%d: %s needs an address inside the exe image and a value\n", path, lineno, act);
                 continue;
             }
@@ -369,7 +371,7 @@ static uint64_t hash_masked(uint32_t addr, uint32_t len)
 static void log_frame(int mode)
 {
     if (!frames_log) return;
-    uint8_t replay = rd8(ADDR_REPLAY_MODE), scene = rd8(ADDR_SCENE);
+    uint8_t replay = ADDR_REPLAY_MODE ? rd8(ADDR_REPLAY_MODE) : 0, scene = ADDR_SCENE ? rd8(ADDR_SCENE) : 0;
     fprintf(frames_log, "%u %lu %d %04x %u %u", frame_no, (unsigned long)((host_now() - t_start) * 1000.0), mode, cpu.fcw,
             replay, scene);
     for (int w = 0; w < watches_n; w++) fprintf(frames_log, " %u", watches[w].size == 4 ? rd32(watches[w].addr)
@@ -421,7 +423,7 @@ static void add_range(char *tok, char sep)
     while (*end == sep || *end == ' ' || *end == '\t') end++;
     gr = *end ? (uint32_t)strtoul(end, NULL, 0) : ln;
     if (!gr) gr = ln;
-    if (hash_ranges_n >= MAX_RANGES || st < 0x400000u || st + ln > 0xa63000u || !ln) return;
+    if (hash_ranges_n >= MAX_RANGES || st < IMAGE_LO || st + ln > IMAGE_HI || !ln) return;
     hash_ranges[hash_ranges_n].start = st;
     hash_ranges[hash_ranges_n].len = ln;
     hash_ranges[hash_ranges_n].gran = gr;
@@ -526,7 +528,7 @@ void hle_frame_init(void)
             uint32_t a = (uint32_t)strtoul(tok, NULL, 0);
             int sz = c ? atoi(c + 1) : 1;
             if (sz != 2 && sz != 4) sz = 1;
-            if (a < 0x400000u || a + (uint32_t)sz > 0xa63000u) continue;
+            if (a < IMAGE_LO || a + (uint32_t)sz > IMAGE_HI) continue;
             watches[watches_n].addr = a;
             watches[watches_n].size = sz;
             watches_n++;
@@ -539,7 +541,7 @@ void hle_frame_init(void)
             char *c = strchr(t, ':');
             if (!c) continue;
             uint32_t a = (uint32_t)strtoul(t, NULL, 0), n = (uint32_t)strtoul(c + 1, NULL, 0);
-            if (a < 0x400000u || !n || a + n > 0xa63000u) continue;
+            if (a < IMAGE_LO || !n || a + n > IMAGE_HI) continue;
             dumpmem_ranges[dumpmem_n].addr = a;
             dumpmem_ranges[dumpmem_n].len = n;
             dumpmem_n++;
@@ -559,7 +561,7 @@ void hle_frame_init(void)
         fprintf(frames_log, "# frame elapsed_ms limiter_mode fpu_cw replay_mode scene");
         for (int w = 0; w < watches_n; w++) fprintf(frames_log, " w%x", watches[w].addr);
         fprintf(frames_log, "%s\n",
-                !hash_mode ? "" : hash_ranges_n ? " [hashes of MBPROBE_HASH_RANGES pieces]" : " [24 hashes of .data in 256 KB chunks, from 0x476000]");
+                !hash_mode ? "" : hash_ranges_n ? " [hashes of MBPROBE_HASH_RANGES pieces]" : " [hashes of .data in 256 KB chunks]");
         fprintf(frames_log, "# pieces:");
         if (hash_ranges_n) {
             for (int r = 0; r < hash_ranges_n; r++)
@@ -809,7 +811,7 @@ static void frame_limiter(void)
 #if defined(__EMSCRIPTEN__)
     double shown = 0; /* host time at which the browser could first take this frame, when that is before its wait */
 #endif
-    wr32(ADDR_FRAME_COUNTER, rd32(ADDR_FRAME_COUNTER) + 1);
+    if (ADDR_FRAME_COUNTER) wr32(ADDR_FRAME_COUNTER, rd32(ADDR_FRAME_COUNTER) + 1);
     frame_no++;
     if (frame_no == 1) { t_start = host_now(); prof_start(); }
     log_frame(mode);
@@ -829,7 +831,7 @@ static void frame_limiter(void)
     }
     if (logwin_a && frame_no == logwin_a) { hle_log("frame %u: verbose logging on (MBR_LOG_WINDOW)\n", frame_no); hle_set_quiet(0); }
     if (logwin_a && frame_no == logwin_b + 1) { hle_log("frame %u: verbose logging off\n", frame_no); hle_set_quiet(1); }
-    if (rd32(ADDR_DDRAW)) {
+    if (ADDR_DDRAW && rd32(ADDR_DDRAW)) {
         /* the original waits (pumping messages), then blits the back buffer to the window */
         host_poll();
         if (host_quit_requested()) {
@@ -878,7 +880,7 @@ static void frame_limiter(void)
         hle_gfx_present_backbuffer();
         snd_frame(frame_no);
 #endif
-        wr32(ADDR_LAST_HRESULT, 0);
+        if (ADDR_LAST_HRESULT) wr32(ADDR_LAST_HRESULT, 0);
         result = 1;
     }
     hle_input_frame(frame_no); /* controllers: latched here, where scripted keys change too */
@@ -892,7 +894,7 @@ static void frame_limiter(void)
 
 int rt_override(uint32_t a)
 {
-    if (a == ADDR_LIMITER) {
+    if (ADDR_LIMITER && a == ADDR_LIMITER) {
         frame_limiter();
         return 1;
     }

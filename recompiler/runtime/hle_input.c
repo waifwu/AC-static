@@ -356,10 +356,14 @@ static void take_page_input(void)
         if (p > 3) continue;
         /* the same bytes the launcher's controller dialog writes (0x444320, 0x4447ff, 0x4444e4);
          * the game saves them to cfg.cfg itself when it next writes the file */
-        for (int i = 0; i < 10; i++) wr8(0x9e2fd0u + 10u * (uint32_t)p + (uint32_t)i, c[i]);
-        wr8(0x9e2ff8u + 2u * (uint32_t)p, c[10]);
-        wr8(0x9e2ff9u + 2u * (uint32_t)p, c[11]);
-        wr8(0xa46174u + (uint32_t)p, (rd8(0xa46174u + (uint32_t)p) & ~7u) | (c[12] & 7u));
+        if (!GAME_PADCFG_SLOTS || !GAME_PADCFG_MENU || !GAME_PADCFG_MACROS) {
+            hle_log("input: player %d's button configuration from the page ignored (tables not located, game.h)\n", p + 1);
+            continue;
+        }
+        for (int i = 0; i < 10; i++) wr8(GAME_PADCFG_SLOTS + 10u * (uint32_t)p + (uint32_t)i, c[i]);
+        wr8(GAME_PADCFG_MENU + 2u * (uint32_t)p, c[10]);
+        wr8(GAME_PADCFG_MENU + 1u + 2u * (uint32_t)p, c[11]);
+        wr8(GAME_PADCFG_MACROS + (uint32_t)p, (rd8(GAME_PADCFG_MACROS + (uint32_t)p) & ~7u) | (c[12] & 7u));
         hle_log("input: player %d's button configuration changed by the page\n", p + 1);
     }
 #endif

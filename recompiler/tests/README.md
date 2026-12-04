@@ -1,6 +1,6 @@
 # Differential tests of the lifter
 
-Instruction-level tests of `mbrecomp/lift.py` and the x87 helpers in `runtime/rt.c` against real x86. Results, bugs found and the x87 measurements are in [`../PROGRESS-lifter-tests.md`](../PROGRESS-lifter-tests.md).
+Instruction-level tests of `mbrecomp/lift.py` and the x87 helpers in `runtime/rt.c` against real x86. Results, bugs found and the x87 measurements are in [`../PROGRESS-lifter-tests.md`](../../docs/from-react/PROGRESS-lifter-tests.md).
 
 ## Run it
 

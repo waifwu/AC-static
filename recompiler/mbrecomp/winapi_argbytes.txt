@@ -10,3 +10,7 @@ WINMM.DLL CloseDriver@12 DefDriverProc@20 DriverCallback@28 DrvGetModuleHandle@4
 DINPUT8.DLL DirectInput8Create@20 DllCanUnloadNow@0 DllGetClassObject@12 DllRegisterServer@0 DllUnregisterServer@0 GetdfDIJoystick@0
 DSOUND.DLL DirectSoundCaptureCreate@12 DirectSoundCaptureCreate8@12 DirectSoundCaptureEnumerateA@8 DirectSoundCaptureEnumerateW@8 DirectSoundCreate@12 DirectSoundCreate8@12 DirectSoundEnumerateA@8 DirectSoundEnumerateW@8 DirectSoundFullDuplexCreate@40 GetDeviceID@8
 DINPUT.DLL DirectInputCreateA@16 DirectInputCreateEx@20 DirectInputCreateW@16
+# Added for mbacPC.exe (not in the list above): from the Windows SDK prototypes.
+KERNEL32.DLL InterlockedExchange@8
+OLEAUT32.DLL VariantInit@4 VariantClear@4
+D3D9.DLL Direct3DCreate9@4

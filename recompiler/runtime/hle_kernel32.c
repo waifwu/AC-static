@@ -841,7 +841,7 @@ static uint32_t k_GetCommandLineA(HleCtx *c)
     (void)c;
     if (!cmdline_ptr) {
         char s[400];
-        snprintf(s, sizeof s, "%s\\mbr.exe", hle_config()->guest_dir);
+        snprintf(s, sizeof s, "%s\\" GAME_EXE_NAME, hle_config()->guest_dir);
         cmdline_ptr = hle_strdup(s);
     }
     return cmdline_ptr;
@@ -944,7 +944,7 @@ static uint32_t k_TerminateProcess(HleCtx *c)
 static uint32_t k_GetModuleFileNameA(HleCtx *c)
 {
     char s[400];
-    snprintf(s, sizeof s, "%s\\mbr.exe", hle_config()->guest_dir);
+    snprintf(s, sizeof s, "%s\\" GAME_EXE_NAME, hle_config()->guest_dir);
     uint32_t n = ARG(2);
     gput_str(ARG(1), s, n);
     uint32_t l = (uint32_t)strlen(s);

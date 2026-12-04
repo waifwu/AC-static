@@ -830,7 +830,7 @@ void thr_dump_states(FILE *f)
         fprintf(f, "\n      stack:");
         for (int k = 0, n = 0; k < 64 && n < 8; k++) {
             uint32_t v = rd32(c->r[R_ESP] + 4u * (uint32_t)k);
-            if (v >= 0x401000u && v < 0x473000u) { fprintf(f, " %08x", v); n++; }
+            if (v >= GAME_TEXT_LO && v < GAME_TEXT_HI) { fprintf(f, " %08x", v); n++; }
         }
         fprintf(f, "\n");
     }

@@ -149,7 +149,7 @@ int main(int argc, char **argv)
 __attribute__((weak)) double hle_clock(void) { return 0.0; }
 __attribute__((weak)) int imgdiff_main(int argc, char **argv) { (void)argc; (void)argv; return 1; }
 __attribute__((weak)) void hle_frame_init(void) {}
-__attribute__((weak)) void rt_override(uint32_t a) { (void)a; hle_stop("override called from a test"); }
+__attribute__((weak)) int rt_override(uint32_t a) { (void)a; hle_stop("override called from a test"); return 0; }
 
 /* tables.c of the test program provides g_guest_funcs etc.; these satisfy rt.c */
 const ImportDesc g_imports[] = {{0, "", "", 0}};

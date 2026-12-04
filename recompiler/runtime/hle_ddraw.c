@@ -1557,7 +1557,7 @@ static uint32_t present_surface(int si)
 
 int hle_gfx_present_backbuffer(void)
 {
-    uint32_t obj = rd32(0x64837cu); /* back buffer: second slot of the surface table (plan §2.2) */
+    uint32_t obj = GAME_BACKBUFFER_SLOT ? rd32(GAME_BACKBUFFER_SLOT) : 0; /* ReACT's back-buffer slot; none in this exe */
     if (!obj) return 0;
     present_surface(surf_of(obj));
     return 1;

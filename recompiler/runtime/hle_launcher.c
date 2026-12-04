@@ -25,8 +25,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ADDR_EVASION 0xa47170u  /* app.cfg +0x28, bit 0: "Problem evasion check" */
-#define ADDR_GAME_RATE 0x476a14u /* FUN_0040d140's frame rate (the limiter's 1/N s) */
+/* From game.h; 0 = not located in this exe yet (the uses below test for that). */
+#define ADDR_EVASION GAME_CFG_EVASION /* app.cfg "Problem evasion check", bit 0 */
+#define ADDR_GAME_RATE GAME_RATE      /* the frame rate the limiter uses (its 1/N s) */
 
 /* Radio pairs (each an auto radio group of two) of dialogs 101 and 106. */
 static const uint16_t radio_pairs[][2] = {
@@ -91,7 +92,7 @@ void hle_launcher_dialog(uint32_t tmpl)
             click(1039); /* runs dialog 106 to its end; hle_launcher_dialog(106) below */
         }
     } else if (tmpl == 106) {
-        if (rd32(ADDR_EVASION) & 1) hle_dlg_set_checked(1053, 1);
+        if (ADDR_EVASION && (rd32(ADDR_EVASION) & 1)) hle_dlg_set_checked(1053, 1);
         click_list("MBR_LAUNCHER_DETAIL", "detail");
         const char *speed = game_speed();
         if (speed) {
@@ -103,6 +104,7 @@ void hle_launcher_dialog(uint32_t tmpl)
 
 int hle_game_rate(void)
 {
+    if (!ADDR_GAME_RATE) return 60;
     int32_t r = (int32_t)rd32(ADDR_GAME_RATE);
     if (r < 1) return 60; /* before the main loop sets it */
     return r > 1000 ? 1000 : r;

@@ -43,12 +43,12 @@ void hle_config_init(void)
 {
     envstr(cfg.game_dir, sizeof cfg.game_dir, "MBR_GAME_DIR", ".");
     char def[1100];
-    snprintf(def, sizeof def, "%s/mbr.exe", cfg.game_dir);
+    snprintf(def, sizeof def, "%s/" GAME_EXE_NAME, cfg.game_dir);
     envstr(cfg.exe_path, sizeof cfg.exe_path, "MBR_EXE", def);
     snprintf(def, sizeof def, "%s/../..", cfg.game_dir);
     envstr(cfg.drive_c, sizeof cfg.drive_c, "MBR_DRIVE_C", def);
     envstr(cfg.overlay_dir, sizeof cfg.overlay_dir, "MBR_OVERLAY", "out/run/overlay");
-    envstr(cfg.guest_dir, sizeof cfg.guest_dir, "MBR_GUEST_DIR", "C:\\Games\\MeltyBloodReACT");
+    envstr(cfg.guest_dir, sizeof cfg.guest_dir, "MBR_GUEST_DIR", GAME_GUEST_DIR);
     envstr(cfg.log_path, sizeof cfg.log_path, "MBR_LOG", "out/run/hle.log");
     const char *st = getenv("MBR_STOP_AT"); /* set but empty: never stop */
     snprintf(cfg.stop_at, sizeof cfg.stop_at, "%s", st ? st : "");
