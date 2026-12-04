@@ -118,6 +118,27 @@ static uint32_t u_RegisterClassA(HleCtx *c)
     return class_name_atom;
 }
 
+/* WNDCLASSEXA is WNDCLASSA with cbSize in front: every field sits 4 bytes further on. */
+static uint32_t u_RegisterClassExA(HleCtx *c)
+{
+    uint32_t wc = ARG(0);
+    if (rd32(wc) != 48) hle_log("  RegisterClassExA: cbSize %u, expected 48\n", rd32(wc));
+    class_wndproc = rd32(wc + 8);
+    class_name_atom = 0xC02B;
+    hle_log("  class \"%s\" wndproc %08x\n", gstr(rd32(wc + 40)), class_wndproc);
+    return class_name_atom;
+}
+
+/* The window procedure's WM_PAINT: nothing is drawn through GDI (the picture is Direct3D's),
+ * but the pair has to validate the window or WM_PAINT would come again. */
+static uint32_t u_BeginPaint(HleCtx *c)
+{
+    memset(G2H(ARG(1)), 0, 64);            /* PAINTSTRUCT: hdc, fErase, rcPaint (empty), ... */
+    wr32(ARG(1), 0x0001001Cu);             /* the DC GetDC hands out */
+    return 0x0001001Cu;
+}
+static uint32_t u_EndPaint(HleCtx *c) { (void)c; return 1; }
+
 static uint32_t u_CreateWindowExA(HleCtx *c)
 {
     if (main_exists) { hle_log("  second top-level window not supported\n"); return 0; }
@@ -497,7 +518,18 @@ static uint32_t u_CheckRadioButton(HleCtx *c)
 
 static uint32_t u_SetDlgItemTextA(HleCtx *c)
 {
-    snprintf(ctrl(ARG(1))->text, sizeof ctrls[0].text, "%s", gstr(ARG(2)));
+    const char *s = gstr(ARG(2));
+    snprintf(ctrl(ARG(1))->text, sizeof ctrls[0].text, "%s", s);
+    if (strlen(s) > 60 && hle_log_verbose()) {   /* the call log cuts strings short: this is what the dialog shows */
+        hle_log("  control %u text:\n", ARG(1));
+        for (const char *p = s; *p;) {
+            size_t n = strcspn(p, "\r\n");
+            hle_log("    | %.*s\n", (int)n, p);
+            p += n;
+            if (*p == '\r') p++;
+            if (*p == '\n') p++;
+        }
+    }
     return 1;
 }
 
@@ -544,6 +576,7 @@ static uint32_t g_CreateFontIndirectA(HleCtx *c) { (void)c; return 0x018A0042u; 
 #define U(name, fmt) { "USER32.DLL", #name, -1, fmt, u_##name }
 #define G(name, fmt) { "GDI32.DLL", #name, -1, fmt, g_##name }
 const HleDef hle_user32[] = {
+    U(RegisterClassExA, ""), U(BeginPaint, ""), U(EndPaint, ""),
     U(RegisterClassA, ""), U(CreateWindowExA, "xssxxxxxxxxx"), U(DefWindowProcA, ""), U(ShowWindow, ""),
     U(UpdateWindow, ""), U(SetFocus, ""), U(GetFocus, ""), U(GetActiveWindow, ""), U(SetForegroundWindow, ""),
     U(FindWindowA, "ss"), U(GetLastActivePopup, ""), U(GetDesktopWindow, ""), U(ShowCursor, ""), U(LoadIconA, "xr"),

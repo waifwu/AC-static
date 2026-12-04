@@ -23,8 +23,8 @@ the claim statically, so that it is re-checked whenever the lifter or the seeds 
      short jump, and no call or jump is taken to start inside one.
      Left out: 8-bit relative jumps that objdump does not decode (they cannot leave a
      function's neighbourhood), and addresses computed at run time.
-  2. Drop the edges listed in CUT_ALL_IMMEDIATES and CUT_EDGES below: places that hand out
-     a routine's address only after a CPU test. Each entry says where the test is and what
+  2. Drop the edges listed in CUT_ALL_IMMEDIATES, CUT_EDGES and CUT_CALLS below: places that
+     hand out a routine's address, or call it, only after a CPU test. Each entry says where the test is and what
      it asks.
   3. Every function with refused instructions must then be unreachable, or be listed in
      INTERNAL: reachable functions whose refused instructions sit on a branch behind a flag
@@ -58,6 +58,11 @@ CUT_ALL_IMMEDIATES = {
 CUT_EDGES = {
     (0x461b90, 0x461a78): 'MMX routine: chosen only if 0x465cb3 finds CPUID.1:EDX bit 23',
     (0x461bc8, 0x461a78): 'MMX routine: chosen only if 0x465cb3 finds CPUID.1:EDX bit 23',
+}
+# Direct calls that are not followed.
+CUT_CALLS = {
+    (0x4902a3, 0x49026e): 'the C runtime\'s "does the OS keep SSE2 state" probe (one movapd): called at 0x490304 '
+                          'only if CPUID.1:EDX bit 26 (tested at 0x4902fe)',
 }
 # Reachable functions with refused instructions behind a flag: (count, first, last, why).
 INTERNAL = {
@@ -183,6 +188,8 @@ def main():
         seen.add(f)
         for kind, t in edges[f]:
             if kind == 'stored' and (f in CUT_ALL_IMMEDIATES or (f, t) in CUT_EDGES):
+                continue
+            if kind == 'call' and (f, t) in CUT_CALLS:
                 continue
             if t not in seen:
                 parent.setdefault(t, (f, kind))

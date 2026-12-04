@@ -12,6 +12,7 @@ Output is deterministic for a given exe and seed set.
 import argparse
 import collections
 import os
+import struct
 import sys
 
 import iced_x86 as X
@@ -223,21 +224,39 @@ def discover_program(pe, seed_file, ghidra, use_data_pointers, log):
         ptrs = disc.scan_data_pointers()
         pset = {w for w, v in ptrs}
         rejected = 0
+        why_not = []            # (where, value, reason): listed in the report, each one may be a real routine
         for where, v in ptrs:
             if v in disc.funcs:
                 continue        # already a function entry
             in_table = (where - 4 in pset) or (where + 4 in pset)
-            if v in covered or not (in_table or v % 16 == 0):
-                rejected += 1   # middle of an instruction, or an isolated unaligned value (strings, floats)
+            if (v & 0xFFFF) < 0x100 and not after_boundary(pe, v):
+                # 0x00450045 is also "EE" in UTF-16: mbacPC.exe's .data has tables of 16-bit
+                # values that read as addresses, several in a row. A routine's address that
+                # happens to look like that still follows a ret, a jmp or padding.
+                rejected += 1
+                why_not.append((where, v, 'reads as two 16-bit characters and follows no ret, jmp or padding'))
+                continue
+            # An isolated value counts if it is 16-aligned (the game's own routines are) or starts
+            # right after a ret, jmp or padding (library routines are not aligned: the C runtime's
+            # exit-time routine at 0x495cdf, and the unwind entries of its SEH scope tables).
+            plausible = in_table or v % 16 == 0 or (after_boundary(pe, v) and pe.u8(v) != 0xCC)
+            if v in covered or not plausible:
+                rejected += 1   # middle of an instruction, or an isolated value that starts nothing (strings, floats)
+                why_not.append((where, v, 'inside a lifted instruction' if v in covered else
+                                'isolated, not 16-aligned and not after a ret, jmp or padding'))
                 continue
             ins = disc.decode(v)
             if ins is None or ins.is_invalid:
                 rejected += 1
+                why_not.append((where, v, 'does not decode'))
                 continue
             if v not in starts:
-                # unknown territory: require a clean decode up to a ret/jmp within 64 instructions
+                # unknown territory: require a clean decode up to a ret/jmp. The window is long
+                # because straight-line x87 code is: mbacPC.exe's D3DX matrix routines, its
+                # Vorbis decoder's and a C runtime initialiser run for hundreds of instructions
+                # before their first ret, and all of them are reached only through tables.
                 ok, a = False, v
-                for _ in range(64):
+                for _ in range(DATA_POINTER_WINDOW):
                     i2 = disc.decode(a)
                     if i2 is None or i2.is_invalid or a in covered:
                         break
@@ -248,13 +267,17 @@ def discover_program(pe, seed_file, ghidra, use_data_pointers, log):
                     a += i2.len
                 if not ok:
                     rejected += 1
+                    why_not.append((where, v, 'no ret or jmp within %d instructions' % DATA_POINTER_WINDOW))
                     continue
             elif not in_table:
                 rejected += 1   # isolated pointer into the middle of a known function
+                why_not.append((where, v, 'isolated pointer into a lifted function'))
                 continue
             data_seeds.append((where, v))
         log('data dwords pointing into .text: %d; accepted as seeds: %d; rejected: %d' %
             (len(ptrs), len(data_seeds), rejected))
+        for where, v, why in why_not:
+            log('  rejected data pointer %#x at %#x: %s' % (v, where, why))
         if data_seeds:
             more = dict(seeds)
             for k, v in disc.seed_reasons.items():
@@ -265,6 +288,21 @@ def discover_program(pe, seed_file, ghidra, use_data_pointers, log):
             disc.run(more)
 
     return disc
+
+
+def after_boundary(pe, v):
+    """Do the bytes before v end a routine: a ret, a jmp, int3 or the compiler's padding?"""
+    p = struct.pack('<II', pe.u32(v - 8), pe.u32(v - 4))
+    if p[-1] in (0xCC, 0x90, 0xC3) or (p[-3] == 0xC2 and p[-1] == 0):
+        return True
+    if p[-5] == 0xE9 or p[-2] == 0xEB or p[-6:-4] == b'\xff\x25' or (p[-2] == 0xFF and 0xE0 <= p[-1] <= 0xE7):
+        return True
+    return p.endswith((b'\x8d\x49\x00', b'\x8b\xff', b'\x8d\xa4\x24\x00\x00\x00\x00', b'\x8d\x9b\x00\x00\x00\x00',
+                       b'\x8d\x64\x24\x00', b'\x8b\xc0', b'\x8d\x40\x00', b'\x8d\x80\x00\x00\x00\x00',
+                       b'\x8d\xb6\x00\x00\x00\x00', b'\x8d\xbf\x00\x00\x00\x00', b'\x8d\x76\x00'))
+
+
+DATA_POINTER_WINDOW = 4096   # instructions a routine known only from a data pointer may run before a ret or jmp
 
 
 def compute_ret_flags(ctx, funcs, entries):

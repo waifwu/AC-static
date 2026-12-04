@@ -110,6 +110,13 @@ uint32_t com_QueryInterface(HleCtx *c);
 uint32_t com_AddRef(HleCtx *c);
 uint32_t com_Release(HleCtx *c);
 void guid_str(uint32_t a, char out[40]);
+uint32_t hle_bstr(const char *s);                /* a BSTR on the guest heap (hle_misc.c); VariantClear frees it */
+uint32_t hle_dxdiag_create(uint32_t riid, uint32_t out);   /* hle_dxdiag.c */
+uint32_t hle_Direct3DCreate9(HleCtx *c);         /* hle_d3d9.c */
+/* The display adapter the runtime presents, the same in DxDiag and in IDirect3D9 */
+#define HLE_ADAPTER_DESCRIPTION "mbrecomp OpenGL adapter"
+#define HLE_ADAPTER_DRIVER "mbrecomp.dll"
+#define HLE_ADAPTER_DRIVER_VERSION "1.00.0000.0000"
 int guid_eq(uint32_t a, const char *text);       /* text "{xxxxxxxx-xxxx-...}" */
 
 /* ---- module tables, one per file ---- */

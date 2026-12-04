@@ -14,7 +14,6 @@ uint32_t hle_dlg_command(uint32_t id); /* WM_COMMAND (BN_CLICKED) to the dialog 
  * the dialog with IDOK. tmpl is the dialog resource ID. */
 void hle_launcher_dialog(uint32_t tmpl);
 
-/* The game's frame rate: the launcher's "Game speed" (FUN_0040d140 stores it at 0x476a14;
- * 60 unless changed in "Detailed configuration"), clamped to 1..1000. The limiter override
- * paces to it. */
-int hle_game_rate(void);
+/* The game's frame rate: what "Detailed configuration" stored (GAME_CFG_RATE in game.h, 30 to
+ * 180), 60 before the config is loaded. Nothing paces to it until the limiter is taken over. */
+double hle_game_rate(void);

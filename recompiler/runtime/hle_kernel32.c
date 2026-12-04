@@ -1082,6 +1082,105 @@ static uint32_t k_CreateThread(HleCtx *c)
     return h;
 }
 
+/* ---- thread ids, thread-local storage, critical sections ----
+ * The C runtime of this exe is the multithreaded one: it takes locks around its heap and
+ * stdio and keeps its per-thread data in a TLS slot. */
+#define TID_OF(t) (0x100u + (uint32_t)(t) * 4u)   /* the id CreateThread hands out */
+static uint32_t k_GetCurrentThreadId(HleCtx *c) { (void)c; return TID_OF(thr_current()); }
+static uint32_t k_GetCurrentProcessId(HleCtx *c) { (void)c; return 0x200u; }
+
+#define TLS_SLOTS 64
+#define TLS_THREADS 32
+static uint8_t tls_used[TLS_SLOTS];
+static uint32_t tls_val[TLS_THREADS][TLS_SLOTS];
+static uint32_t tls_owner[TLS_THREADS];   /* generation + 1 of the fiber the row belongs to */
+static uint32_t *tls_row(void)
+{
+    int t = thr_current();
+    if (t < 0 || t >= TLS_THREADS) hle_stop("thread-local storage: thread index out of range");
+    uint32_t g = thr_gen(t) + 1;
+    if (tls_owner[t] != g) {   /* a new thread in this fiber slot starts with every value 0 */
+        memset(tls_val[t], 0, sizeof tls_val[t]);
+        tls_owner[t] = g;
+    }
+    return tls_val[t];
+}
+static uint32_t k_TlsAlloc(HleCtx *c)
+{
+    (void)c;
+    for (uint32_t i = 0; i < TLS_SLOTS; i++)
+        if (!tls_used[i]) {
+            tls_used[i] = 1;
+            for (int t = 0; t < TLS_THREADS; t++) tls_val[t][i] = 0;
+            return i;   /* 0 is a valid index */
+        }
+    SETERR(8);
+    return 0xFFFFFFFFu;
+}
+static uint32_t k_TlsFree(HleCtx *c)
+{
+    if (ARG(0) >= TLS_SLOTS || !tls_used[ARG(0)]) { SETERR(87); return 0; }
+    tls_used[ARG(0)] = 0;
+    return 1;
+}
+static uint32_t k_TlsGetValue(HleCtx *c)
+{
+    if (ARG(0) >= TLS_SLOTS) { SETERR(87); return 0; }
+    SETERR(0);   /* documented: success clears the last error, so that a stored 0 can be told apart */
+    return tls_row()[ARG(0)];
+}
+static uint32_t k_TlsSetValue(HleCtx *c)
+{
+    if (ARG(0) >= TLS_SLOTS) { SETERR(87); return 0; }
+    tls_row()[ARG(0)] = ARG(1);
+    return 1;
+}
+
+/* CRITICAL_SECTION in guest memory: +4 LockCount (-1 free), +8 RecursionCount, +12 owner.
+ * One fiber runs at a time, but a fiber can be switched out while it holds a lock (at a
+ * sleep or wait, and in real-time runs at the end of any system call), so these are real
+ * locks: a second fiber waits through the scheduler until the owner leaves. */
+static unsigned long cs_waits;
+static uint32_t k_InitializeCriticalSection(HleCtx *c)
+{
+    memset(G2H(ARG(0)), 0, 24);
+    wr32(ARG(0) + 4, 0xFFFFFFFFu);
+    return 0;
+}
+static uint32_t k_DeleteCriticalSection(HleCtx *c) { memset(G2H(ARG(0)), 0, 24); return 0; }
+static uint32_t k_EnterCriticalSection(HleCtx *c)
+{
+    uint32_t p = ARG(0), me = TID_OF(thr_current());
+    while (rd32(p + 8) != 0 && rd32(p + 12) != me) { cs_waits++; thr_sleep(1); }
+    wr32(p + 12, me);
+    wr32(p + 8, rd32(p + 8) + 1);
+    wr32(p + 4, rd32(p + 4) + 1);
+    return 0;
+}
+static uint32_t k_LeaveCriticalSection(HleCtx *c)
+{
+    uint32_t p = ARG(0), n = rd32(p + 8);
+    if (n == 0 || rd32(p + 12) != TID_OF(thr_current())) {
+        char why[120];
+        snprintf(why, sizeof why, "LeaveCriticalSection(%08x) by a thread that does not hold it (called from %08x)", p, c->ret);
+        hle_stop(why);
+    }
+    wr32(p + 8, n - 1);
+    wr32(p + 4, rd32(p + 4) - 1);
+    if (n == 1) wr32(p + 12, 0);
+    return 0;
+}
+static uint32_t k_InterlockedExchange(HleCtx *c)
+{
+    uint32_t old = rd32(ARG(0));
+    wr32(ARG(0), ARG(1));
+    return old;
+}
+static uint32_t k_SetLastError(HleCtx *c) { SETERR(ARG(0)); return 0; }
+/* No host fault is ever delivered to the guest, so the filter is only stored by name. */
+static uint32_t k_SetUnhandledExceptionFilter(HleCtx *c) { (void)c; return 0; }
+static uint32_t k_SetStdHandle(HleCtx *c) { (void)c; return 1; }
+
 static uint32_t k_ExitThread(HleCtx *c)
 {
     thr_exit(ARG(0));
@@ -1220,6 +1319,14 @@ static uint32_t k_GetSystemTime(HleCtx *c)
     struct tm tm;
     gmtime_r(&ts.tv_sec, &tm);
     put_systemtime(ARG(0), &tm, ts.tv_nsec / 1000000);
+    return 0;
+}
+
+static uint32_t k_GetSystemTimeAsFileTime(HleCtx *c)
+{
+    struct timespec ts;
+    wall_now(&ts);   /* the guest clock in unattended runs, like the other time calls */
+    wr64(ARG(0), ((uint64_t)ts.tv_sec + 11644473600ull) * 10000000ull + (uint64_t)ts.tv_nsec / 100u);
     return 0;
 }
 
@@ -1421,6 +1528,10 @@ const HleDef hle_kernel32[] = {
     K(OutputDebugStringA, "s"), K(CreateMutexA, "xxs"), K(ReleaseMutex, ""), K(CreateEventA, "xxxs"),
     K(WaitForSingleObject, ""), K(WaitForMultipleObjects, ""), K(SetThreadPriority, ""), K(CreateThread, ""),
     K(ExitThread, ""), K(Sleep, ""),
+    K(GetCurrentThreadId, ""), K(GetCurrentProcessId, ""), K(TlsAlloc, ""), K(TlsFree, ""), K(TlsGetValue, ""),
+    K(TlsSetValue, ""), K(InitializeCriticalSection, ""), K(DeleteCriticalSection, ""), K(EnterCriticalSection, ""),
+    K(LeaveCriticalSection, ""), K(InterlockedExchange, ""), K(SetLastError, ""), K(SetUnhandledExceptionFilter, ""),
+    K(SetStdHandle, ""), K(GetSystemTimeAsFileTime, ""),
     K(GetSystemInfo, ""), K(GlobalMemoryStatus, ""), K(GetDriveTypeA, "s"), K(GetSystemDefaultLangID, ""), K(VerLanguageNameA, "xxx"),
     K(GetTickCount, ""), K(QueryPerformanceFrequency, ""), K(QueryPerformanceCounter, ""),
     K(GetLocalTime, ""), K(GetSystemTime, ""), K(GetTimeZoneInformation, ""),

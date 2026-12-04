@@ -13,6 +13,8 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <ctype.h>
+#include <unistd.h>
 
 static uint32_t ok0(HleCtx *c) { (void)c; return 0; }
 
@@ -45,6 +47,84 @@ static uint32_t a_RegQueryValueExA(HleCtx *c)
 
 static uint32_t a_RegCloseKey(HleCtx *c) { (void)c; return 0; }
 
+/* RegOpenKeyA: only the exe's D3DX calls it (0x465c47, 0x465cc8), looking for values that
+ * switch its CPU-specific maths off. No such key: the normal case on any machine. */
+static uint32_t a_RegOpenKeyA(HleCtx *c) { (void)c; return 2; /* ERROR_FILE_NOT_FOUND */ }
+
+/* The user and computer name. The game's registration check reads the first byte of each
+ * (0x40bf40, see the README). MBR_USER_NAME / MBR_COMPUTER_NAME set them. Otherwise the
+ * native build answers as the Windows installation it was given would: the user is the one
+ * profile folder of MBR_DRIVE_C (users\<name>, which is who the game ran as under Wine),
+ * the computer is the host's name as Wine reports it. No name is written into the source. */
+#if !defined(__EMSCRIPTEN__)
+#include <dirent.h>
+static int drive_user(char *out, size_t n)
+{
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s/users", hle_config()->drive_c);
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int found = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        if (e->d_name[0] == '.' || strcasecmp(e->d_name, "Public") == 0 || e->d_type != DT_DIR) continue;
+        if (found++ == 0) snprintf(out, n, "%s", e->d_name);
+    }
+    closedir(d);
+    return found == 1;   /* several profiles: no way to tell which, fall back */
+}
+#endif
+static const char *host_name(int computer)
+{
+    static char user[64], comp[16];
+    char *out = computer ? comp : user;
+    size_t cap = computer ? sizeof comp : sizeof user;
+    if (out[0]) return out;
+    const char *e = getenv(computer ? "MBR_COMPUTER_NAME" : "MBR_USER_NAME");
+#if !defined(__EMSCRIPTEN__)
+    char buf[256] = "";
+    if (!e || !*e) {
+        if (computer) { if (gethostname(buf, sizeof buf - 1) == 0) e = buf; }
+        else e = drive_user(buf, sizeof buf) ? buf : getenv("USER");
+    }
+#endif
+    if (!e || !*e) e = computer ? "PC" : "user";
+    size_t n = 0;
+    for (; e[n] && n < cap - 1 && !(computer && e[n] == '.'); n++)
+        out[n] = computer ? (char)toupper((unsigned char)e[n]) : e[n];   /* a NetBIOS name: upper case, no domain */
+    out[n] = 0;
+    return out;
+}
+static uint32_t name_out(HleCtx *c, const char *v, int count_nul)
+{
+    uint32_t need = (uint32_t)strlen(v) + 1, have = rd32(ARG(1));
+    if (have < need) { wr32(ARG(1), need); g_last_error = count_nul ? 122 : 111; return 0; } /* INSUFFICIENT_BUFFER / BUFFER_OVERFLOW */
+    gput_str(ARG(0), v, need);
+    wr32(ARG(1), count_nul ? need : need - 1);   /* GetUserName counts the NUL, GetComputerName does not */
+    return 1;
+}
+static uint32_t a_GetUserNameA(HleCtx *c) { return name_out(c, host_name(0), 1); }
+uint32_t hle_GetComputerNameA(HleCtx *c) { return name_out(c, host_name(1), 0); }
+
+/* ------------------------------------------------------------------ OLEAUT32 */
+/* VARIANT: +0 vt (16 bits), +8 value. A BSTR points at its characters; its byte length is the
+ * dword in front, which is where the block from hle_bstr starts. */
+uint32_t hle_bstr(const char *s)
+{
+    uint32_t n = (uint32_t)strlen(s), p = hle_heap_alloc(4 + 2 * n + 2, 1);
+    wr32(p, 2 * n);
+    for (uint32_t i = 0; i < n; i++) wr16(p + 4 + 2 * i, (uint8_t)s[i]);
+    return p + 4;
+}
+static uint32_t v_VariantInit(HleCtx *c) { wr16(ARG(0), 0); return 0; }
+static uint32_t v_VariantClear(HleCtx *c)
+{
+    uint32_t v = ARG(0), vt = rd16(v);
+    if (vt == 8 && rd32(v + 8)) hle_heap_free(rd32(v + 8) - 4);   /* VT_BSTR */
+    else if (vt > 23 || vt == 9 || vt == 13) hle_stop("VariantClear of a type that needs more than a free");
+    wr16(v, 0);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ WINMM */
 static uint32_t w_timeGetTime(HleCtx *c)
 {
@@ -58,16 +138,6 @@ static uint32_t w_timeGetTime(HleCtx *c)
 #define M(I, name, bytes) { "COM", I "::" name, bytes, "", NULL }
 #define MI(I, name, bytes, fn) { "COM", I "::" name, bytes, "", fn }
 
-static const HleDef unknown_methods[] = {
-    QI_ADDREF_RELEASE("IUnknown"),
-    M("IUnknown", "slot3", 4), M("IUnknown", "slot4", 4), M("IUnknown", "slot5", 4), M("IUnknown", "slot6", 4),
-    M("IUnknown", "slot7", 4), M("IUnknown", "slot8", 4), M("IUnknown", "slot9", 4), M("IUnknown", "slot10", 4),
-    M("IUnknown", "slot11", 4), M("IUnknown", "slot12", 4), M("IUnknown", "slot13", 4), M("IUnknown", "slot14", 4),
-    M("IUnknown", "slot15", 4), M("IUnknown", "slot16", 4), M("IUnknown", "slot17", 4), M("IUnknown", "slot18", 4),
-    M("IUnknown", "slot19", 4), M("IUnknown", "slot20", 4), M("IUnknown", "slot21", 4), M("IUnknown", "slot22", 4),
-};
-static ComClass cls_unknown = { "IUnknown (stub)", unknown_methods, sizeof unknown_methods / sizeof unknown_methods[0], NULL, 0 };
-
 /* ------------------------------------------------------------------ OLE32 */
 static uint32_t o_CoCreateInstance(HleCtx *c)
 {
@@ -75,9 +145,12 @@ static uint32_t o_CoCreateInstance(HleCtx *c)
     guid_str(ARG(0), g1);
     guid_str(ARG(3), g2);
     if (guid_eq(ARG(0), "{e436ebb3-524f-11ce-9f53-0020af0ba770}")) return hle_dshow_create(ARG(3), ARG(4)); /* hle_dshow.c */
-    hle_log("  CoCreateInstance %s %s -> generic stub object\n", g1, g2);
-    wr32(ARG(4), com_new(&cls_unknown, 0));
-    return 0;
+    if (guid_eq(ARG(0), "{a65b8071-3bfe-4213-9a5b-491da4461ca7}")) return hle_dxdiag_create(ARG(3), ARG(4)); /* hle_dxdiag.c */
+    /* An object whose every method returns 0 without filling anything in would send the game
+     * on with garbage, so an unknown class fails like an unregistered one. */
+    hle_log("  CoCreateInstance %s %s: no such class here\n", g1, g2);
+    if (ARG(4)) wr32(ARG(4), 0);
+    return 0x80040154u; /* REGDB_E_CLASSNOTREG */
 }
 
 /* ------------------------------------------------------------------ DINPUT8 */
@@ -155,12 +228,18 @@ const HleDef hle_misc[] = {
     { "ADVAPI32.DLL", "RegOpenKeyExA", -1, "xsxxx", a_RegOpenKeyExA },
     { "ADVAPI32.DLL", "RegQueryValueExA", -1, "xsxxxx", a_RegQueryValueExA },
     { "ADVAPI32.DLL", "RegCloseKey", -1, "", a_RegCloseKey },
+    { "ADVAPI32.DLL", "RegOpenKeyA", -1, "xsx", a_RegOpenKeyA },
+    { "ADVAPI32.DLL", "GetUserNameA", -1, "", a_GetUserNameA },
+    { "KERNEL32.DLL", "GetComputerNameA", -1, "", hle_GetComputerNameA },
+    { "OLEAUT32.DLL", "VariantInit", -1, "", v_VariantInit },
+    { "OLEAUT32.DLL", "VariantClear", -1, "", v_VariantClear },
     { "WINMM.DLL", "timeGetTime", -1, "", w_timeGetTime },
     { "OLE32.DLL", "CoInitialize", -1, "", ok0 },
     { "OLE32.DLL", "CoUninitialize", -1, "", ok0 },
     { "OLE32.DLL", "CoCreateInstance", -1, "gxxgx", o_CoCreateInstance },
     { "DINPUT8.DLL", "DirectInput8Create", -1, "xxgxx", i_DirectInput8Create },
     { "DSOUND.DLL", "DirectSoundCreate8", -1, "gxx", snd_DirectSoundCreate8 },
+    { "D3D9.DLL", "Direct3DCreate9", -1, "", hle_Direct3DCreate9 },
     { "DINPUT.DLL", "DirectInputCreateA", 16, "xxxx", NULL },
 };
 const size_t hle_misc_count = sizeof hle_misc / sizeof hle_misc[0];

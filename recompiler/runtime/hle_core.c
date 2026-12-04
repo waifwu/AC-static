@@ -235,6 +235,15 @@ uint32_t hle_thunk_for(const HleDef *d)
     return HLE_THUNK_BASE + 16 * n_thunks++;
 }
 
+/* MBR_UNIMPL_CONTINUE=1: an import without an implementation returns 0 and the run goes on
+ * (to survey which calls a path makes; nothing after the first one can be trusted). */
+static int unimpl_continue(void)
+{
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("MBR_UNIMPL_CONTINUE"); v = e && atoi(e); }
+    return v;
+}
+
 void hle_invoke(const HleDef *d)
 {
     HleCtx c = { cpu.r[R_ESP], rd32(cpu.r[R_ESP]), d };
@@ -253,9 +262,15 @@ void hle_invoke(const HleDef *d)
         char why[200];
         snprintf(why, sizeof why, "unimplemented COM method %s (called from %08x)", d->name, c.ret);
         hle_stop(why);
-    } else {
+    } else if (unimpl_continue()) {
         hle_note_unimplemented(d);
         r = 0;
+    } else {
+        /* Returning 0 and going on sends the game down a path the real one never takes
+         * (0 is "success" for some calls and "failure" for others), so stop at the first. */
+        char why[200];
+        snprintf(why, sizeof why, "%s.%s is not implemented (called from %08x)", d->dll, d->name, c.ret);
+        hle_stop(why);
     }
     cpu.r[R_EAX] = r;
     cpu.r[R_ESP] = c.esp + 4u + (uint32_t)d->argbytes;
@@ -326,8 +341,10 @@ void hle_init(void)
         import_defs[i] = d;
         wr32(im->slot, hle_thunk_for(d));
     }
-    hle_log("imports: %zu bound, %d implemented, %zu logged-only stubs\n", g_import_count, implemented,
-            g_import_count - (size_t)implemented);
+    hle_log("imports: %zu bound, %d implemented, %zu without an implementation (a call to one stops the run)\n",
+            g_import_count, implemented, g_import_count - (size_t)implemented);
+    for (size_t i = 0; i < g_import_count; i++)
+        if (!import_defs[i]->impl) hle_log("  not implemented: %s.%s\n", import_defs[i]->dll, import_defs[i]->name);
 }
 
 /* ------------------------------------------------------------------ guest memory helpers */
