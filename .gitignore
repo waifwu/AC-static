@@ -1,0 +1,39 @@
+# Allowlist: only original project files are tracked. The game, the disc image, the English
+# patch, the Wine prefixes and builds, run logs, decompiled or disassembled game code, and
+# game screenshots must never be committed.
+/*
+!/.gitignore
+!/README.md
+!/docs/
+!/recompiler/
+!/web/
+!/port-work/
+/port-work/*
+!/port-work/run_reference.sh
+!/port-work/tools/
+
+# Recompiler output (generated C, objects, binaries, run logs) and its Python venv:
+# everything generated from the exe stays in recompiler/out/ and is never committed.
+/recompiler/out/
+/recompiler/.venv/
+
+# Built binaries and caches (wtool.exe, mbacdiag.dll and dxtest.exe rebuild from their .c files)
+*.dll
+*.exe
+__pycache__/
+*.pyc
+.DS_Store
+
+# Game screenshots, frame dumps and raw game-memory dumps
+*.bmp
+*.png
+*.bin
+
+# Captured or extracted game audio
+*.wav
+*.mp3
+*.ogg
+*.raw
+
+# Probe logs record local folder paths
+probe.log

@@ -1,0 +1,4 @@
+LIBRARY mbacdiag
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
