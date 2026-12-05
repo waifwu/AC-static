@@ -1,16 +1,14 @@
 // Settings that belong to this browser port, not to the game: canvas size and scaling,
-// sound on or off, master volume, audio latency, the launcher's game speed, which the game
-// does not keep from one start to the next (reset to 60 at every start), and a copy of the
-// launcher's full-screen choice (app.cfg holds it too; see lib/gamecfg.js). They live
-// in localStorage, apart from the game's own files, and the game page applies them when it
+// sound on or off, master volume, audio latency and the launcher's game speed. They live in
+// localStorage, apart from the game's own files, and the game page applies them when it
 // starts. URL parameters of the game page win over them; unattended runs (?run=) ignore them.
+//
+// No page of this site writes them yet: the settings page that did was ReACT's, tied to that
+// game's settings files (docs/from-react/web/). Until there is one, the defaults below apply
+// and the game page's URL parameters are the way to change them.
 
-import { readZip, ZipError } from './zip.js';
-import { APP_CFG_SIZE, CFG_SIZE, parseAppCfg, decodeCfgCfg } from './gamecfg.js';
-
-export const STORAGE_KEY = 'mbr.settings.v1';
-export const ZIP_SETTINGS_NAME = 'mbr-settings.json';
-export const GAME_LOCK = 'mbr-game-running';
+export const STORAGE_KEY = 'mbac.settings.v1';
+export const GAME_LOCK = 'mbac-game-running';
 
 export const HOST_DEFAULTS = Object.freeze({
   scale: 'fit',      // 'fit' or '1'..'4' (x 640x480)
@@ -66,13 +64,19 @@ export function saveHostSettings(s, storage = globalThis.localStorage) {
 }
 
 /**
+ * An unattended run: the page was given a run configuration (?run=). With player=1 as well,
+ * the test harness asks for the page a player gets, and only collects the results.
+ */
+export const isUnattended = (params) => !!params.get('run') && params.get('player') !== '1';
+
+/**
  * What the game page uses: stored settings, with its own URL parameters first.
  * env holds the MBR_* variables the settings add (MBR_SMOOTH=2 for the default scaling).
  * Unattended runs keep sharp pixels on a 640x480 buffer unless the URL asks otherwise: their
  * canvas captures are compared with native frames.
  */
 export function pageSettings(params, stored = loadHostSettings()) {
-  const unattended = !!params.get('run'); // unattended runs: exactly as before the settings page
+  const unattended = isUnattended(params);
   const s = unattended ? { ...HOST_DEFAULTS } : normalizeHostSettings(stored);
   const env = {};
   if (!unattended && !params.get('sound') && !s.sound) env.MBR_SOUND = '0';
@@ -94,49 +98,8 @@ export function pageSettings(params, stored = loadHostSettings()) {
   };
 }
 
-/** The game page holds this lock while the game runs; the settings page asks for it. */
+/** The game page holds this lock while the game runs, for any page that must not write the game's files meanwhile. */
 export function holdGameLock() {
   if (!globalThis.navigator || !navigator.locks) return;
   navigator.locks.request(GAME_LOCK, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {});
-}
-
-export async function gameIsRunning() {
-  if (!globalThis.navigator || !navigator.locks || !navigator.locks.query) return null; // unknown
-  const q = await navigator.locks.query();
-  return [...(q.held || []), ...(q.pending || [])].some((l) => l.name === GAME_LOCK);
-}
-
-// ------------------------------------------------------------ settings zip
-// ReACT/app.cfg and ReACT/cfg.cfg (the same paths as the import page's user-area zip) plus
-// mbr-settings.json with the page settings above.
-
-export function settingsZipFiles(files, host) {
-  const out = [];
-  for (const name of ['app.cfg', 'cfg.cfg']) if (files[name]) out.push({ path: `ReACT/${name}`, data: files[name] });
-  out.push({ path: ZIP_SETTINGS_NAME, data: new TextEncoder().encode(JSON.stringify(normalizeHostSettings(host), null, 2) + '\n') });
-  return out;
-}
-
-/** Read a settings zip; every file is checked before anything is used. */
-export async function parseSettingsZip(bytes) {
-  const entries = await readZip(bytes, { maxTotal: 4 << 20 });
-  const files = {};
-  let host = null;
-  for (const e of entries) {
-    if (e.isDir) continue;
-    const name = e.path.toLowerCase();
-    if (name === 'react/app.cfg') {
-      if (e.data.length !== APP_CFG_SIZE) throw new ZipError(`ReACT/app.cfg is ${e.data.length} bytes, not ${APP_CFG_SIZE}`);
-      parseAppCfg(e.data);
-      files['app.cfg'] = e.data;
-    } else if (name === 'react/cfg.cfg') {
-      if (e.data.length !== CFG_SIZE) throw new ZipError(`ReACT/cfg.cfg is ${e.data.length} bytes, not ${CFG_SIZE}`);
-      if (!decodeCfgCfg(e.data).ok) throw new ZipError('ReACT/cfg.cfg fails the game\'s own checksum');
-      files['cfg.cfg'] = e.data;
-    } else if (name === ZIP_SETTINGS_NAME) {
-      try { host = normalizeHostSettings(JSON.parse(new TextDecoder().decode(e.data))); } catch { throw new ZipError(`${ZIP_SETTINGS_NAME} is not valid JSON`); }
-    }
-  }
-  if (!files['app.cfg'] && !files['cfg.cfg'] && !host) throw new ZipError('the zip holds no settings (ReACT/app.cfg, ReACT/cfg.cfg or mbr-settings.json)');
-  return { files, host };
 }

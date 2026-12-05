@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 
 import { Sha256, sha256Hex } from '../../lib/sha256.js';
 import { decodePTable, checkPTable, checkPArchive, pEntryCount, pMaxCount, P_KEY } from '../../lib/pfile.js';
-import { MANIFEST, MANIFEST_TOTAL_BYTES, matchCandidates, verifyEntry, diffStored, entryKey } from '../../lib/manifest.js';
+import { MANIFEST, MANIFEST_TOTAL_BYTES, GAME_FOLDER, matchCandidates, verifyEntry, diffStored, entryKey } from '../../lib/manifest.js';
+import { REG_KEY, loadRegistration, saveRegistration, forgetRegistration, registrationEnv, isRegistrationStop } from '../../lib/registration.js';
 import { normalizeWinPath, resolveWinPath, matchWildcard, splitPattern } from '../../lib/paths.js';
 import { BlockCache, blockSpan, blockBounds } from '../../lib/blockcache.js';
 import { writeZip, readZip, safeZipPath, crc32, ZipError } from '../../lib/zip.js';
@@ -104,86 +105,115 @@ test('.p decodeP rejects a table larger than the bytes given', () => {
 
 // ------------------------------------------------------------ manifest
 
-test('manifest totals match plan §1.2', () => {
-  assert.equal(MANIFEST.length, 16);
-  assert.equal(MANIFEST_TOTAL_BYTES, 2052671639 + 585728); // 15 data files + mbr.exe
-  const exe = MANIFEST.find((e) => e.name === 'mbr.exe');
-  assert.equal(exe.size, 585728);
-  assert.equal(exe.sha256, '2dbfbf2fc32042cce18208c77373e716eebaca7dd487337f773972116691a9aa');
+test('manifest: this game\'s eleven files in one folder, none with an archive table to check', () => {
+  assert.equal(MANIFEST.length, 11);
+  assert.equal(MANIFEST_TOTAL_BYTES, 1227808722);
+  const exe = MANIFEST.find((e) => e.name === 'mbacPC.exe');
+  assert.equal(exe.size, 876544);
+  assert.equal(exe.sha256, '7a0a30ee9a3a7c9f0b26809e274d256a3a5ba91683930ad3ba2077f1da1f70f7');
   assert.equal(exe.hashPolicy, 'required');
-  assert.ok(MANIFEST.filter((e) => e.kind === 'p').every((e) => e.hashPolicy === 'advisory'));
-  assert.equal(MANIFEST.filter((e) => e.kind === 'p').length, 14);
-  assert.equal(new Set(MANIFEST.map((e) => e.name.toLowerCase())).size, 16);
+  assert.equal(MANIFEST.filter((e) => e.kind === 'archive').length, 8);
+  assert.ok(MANIFEST.filter((e) => e.kind === 'archive' || e.kind === 'movie').every((e) => e.hashPolicy === 'advisory' && /^[0-9a-f]{64}$/.test(e.sha256)));
+  assert.ok(MANIFEST.every((e) => e.dir === GAME_FOLDER && e.kind !== 'p' && !e.lookup)); // stored whole (lib/ptrim.js unused)
+  const reg = MANIFEST.find((e) => e.name === 'comap.dat');
+  assert.deepEqual([reg.size, reg.sha256, reg.hashPolicy], [1028, null, 'none']);
+  assert.equal(new Set(MANIFEST.map((e) => e.name.toLowerCase())).size, 11);
 });
 
 test('matchCandidates: case-insensitive, prefers manifest size, reports others', () => {
   const c = (name, size, path) => ({ name, size, path, ref: path });
   const { matches, ignored } = matchCandidates(MANIFEST, [
-    c('MBR.EXE', 548864, 'disc/MBR.EXE'),
-    c('mbr.exe', 585728, 'patch/mbr.exe'),
-    c('00.P', 112813273, 'react/00.P'),
-    c('01.p', 5, 'react/01.p'),
-    c('readme.txt', 10, 'react/readme.txt'),
-    c('05.p', 711140, 'react/05.p'),
-    c('05.p', 711140, 'patch/05.p'),
+    c('MBACPC.EXE', 844800, 'old/MBACPC.EXE'),
+    c('mbacPC.exe', 876544, 'patched/mbacPC.exe'),
+    c('00.P', 94888244, 'game/00.P'),
+    c('01.p', 5, 'game/01.p'),
+    c('readme.txt', 10, 'game/readme.txt'),
+    c('03.p', 3665421, 'game/03.p'),
+    c('03.p', 3665421, 'copy/03.p'),
   ]);
   assert.equal(ignored, 1);
   const by = Object.fromEntries(matches.map((m) => [m.entry.name, m]));
-  assert.equal(by['mbr.exe'].candidate.path, 'patch/mbr.exe');
-  assert.match(by['mbr.exe'].rejected[0].reason, /expected 585,728 B, found 548,864 B.*disc exe/);
-  assert.equal(by['00.p'].candidate.path, 'react/00.P');
+  assert.equal(by['mbacPC.exe'].candidate.path, 'patched/mbacPC.exe');
+  assert.match(by['mbacPC.exe'].rejected[0].reason, /expected 876,544 B, found 844,800 B/);
+  assert.equal(by['00.p'].candidate.path, 'game/00.P');
   assert.equal(by['01.p'].candidate, null);
-  assert.match(by['01.p'].rejected[0].reason, /wrong size: expected 371,600,936 B .* found 5 B/);
-  assert.equal(by['05.p'].candidate.path, 'react/05.p');
-  assert.match(by['05.p'].rejected[0].reason, /duplicate/);
+  assert.match(by['01.p'].rejected[0].reason, /wrong size: expected 42,625,493 B .* found 5 B/);
+  assert.equal(by['03.p'].candidate.path, 'game/03.p');
+  assert.match(by['03.p'].rejected[0].reason, /duplicate/);
   assert.equal(by['02.p'].candidate, null);
   assert.equal(by['02.p'].rejected.length, 0);
 });
 
-test('verifyEntry: exe hash is an error, archive hash a warning', () => {
-  const exe = MANIFEST.find((e) => e.name === 'mbr.exe');
+test('verifyEntry: exe hash is an error, archive hash a warning, the registration has no hash', () => {
+  const exe = MANIFEST.find((e) => e.name === 'mbacPC.exe');
   assert.equal(verifyEntry(exe, { size: exe.size, sha256: exe.sha256 }).status, 'ok');
   const bad = verifyEntry(exe, { size: exe.size, sha256: '00'.repeat(32) });
   assert.equal(bad.status, 'error');
   assert.equal(bad.problems[0].check, 'sha256');
   assert.equal(bad.problems[0].expected, exe.sha256);
   const p = MANIFEST.find((e) => e.name === '00.p');
-  const okP = { ok: true, errors: [], count: 843 };
-  assert.equal(verifyEntry(p, { size: p.size, sha256: p.sha256, pcheck: okP }).status, 'ok');
-  assert.equal(verifyEntry(p, { size: p.size, sha256: 'x', pcheck: okP }).status, 'warning');
-  assert.equal(verifyEntry(p, { size: p.size, sha256: p.sha256, pcheck: { ok: true, errors: [], count: 5 } }).status, 'warning');
-  const wrongSize = verifyEntry(p, { size: 1, pcheck: okP });
+  assert.equal(verifyEntry(p, { size: p.size, sha256: p.sha256 }).status, 'ok');
+  assert.equal(verifyEntry(p, { size: p.size }).status, 'ok'); // no table check for this game's archives
+  assert.equal(verifyEntry(p, { size: p.size, sha256: 'x' }).status, 'warning');
+  const wrongSize = verifyEntry(p, { size: 1 });
   assert.equal(wrongSize.status, 'error');
-  assert.match(wrongSize.problems[0].expected, /112,813,273/);
-  assert.equal(verifyEntry(p, { size: p.size, pcheck: { ok: false, errors: ['last entry ends at 1'], count: 1 } }).status, 'error');
-  assert.equal(verifyEntry(p, { size: p.size }).status, 'error'); // table not checked
+  assert.match(wrongSize.problems[0].expected, /94,888,244/);
+  const reg = MANIFEST.find((e) => e.name === 'comap.dat');
+  assert.equal(verifyEntry(reg, { size: 1028, sha256: 'ab'.repeat(32) }).status, 'ok'); // any content of the right size
+  assert.equal(verifyEntry(reg, { size: 1027, sha256: 'ab'.repeat(32) }).status, 'error');
+  // an entry with a table (the fixtures' kind) still needs its self-check
+  const withTable = { dir: 'X', name: 'a.p', size: 10, sha256: 'x', kind: 'p', entries: 3, hashPolicy: 'advisory' };
+  assert.equal(verifyEntry(withTable, { size: 10, sha256: 'x', pcheck: { ok: true, errors: [], count: 3 } }).status, 'ok');
+  assert.equal(verifyEntry(withTable, { size: 10, sha256: 'x', pcheck: { ok: true, errors: [], count: 5 } }).status, 'warning');
+  assert.equal(verifyEntry(withTable, { size: 10, pcheck: { ok: false, errors: ['last entry ends at 1'], count: 1 } }).status, 'error');
+  assert.equal(verifyEntry(withTable, { size: 10 }).status, 'error'); // table not checked
 });
 
 test('diffStored: missing, extra, present (case-insensitive)', () => {
   const stored = [
-    { dir: 'ReACT', name: 'MBR.exe', size: 1 },
-    { dir: 'ReACT', name: 'junk.bin', size: 2 },
-    { dir: 'MeltyBlood', name: 'data00.p', size: 3 },
+    { dir: 'MBAC', name: 'MBACPC.exe', size: 1 },
+    { dir: 'MBAC', name: 'junk.bin', size: 2 },
+    { dir: 'mbac', name: 'comap.DAT', size: 3 },
   ];
   const d = diffStored(MANIFEST, stored);
-  assert.deepEqual(d.present.map((p) => entryKey(p.entry)), ['ReACT/mbr.exe', 'MeltyBlood/data00.p']);
+  assert.deepEqual(d.present.map((p) => entryKey(p.entry)), ['MBAC/mbacPC.exe', 'MBAC/comap.dat']);
   assert.deepEqual(d.extra.map((x) => x.name), ['junk.bin']);
-  assert.equal(d.missing.length, 14);
+  assert.equal(d.missing.length, 9);
+});
+
+// ------------------------------------------------------------ registration letters
+
+test('registration: only the first character of each name is kept', () => {
+  const st = { m: new Map(), getItem(k) { return this.m.get(k) ?? null; }, setItem(k, v) { this.m.set(k, v); }, removeItem(k) { this.m.delete(k); } };
+  assert.equal(loadRegistration(st), null);
+  assert.deepEqual(registrationEnv(null), {});
+  assert.equal(saveRegistration({ user: '  ', computer: 'PC' }, st), null);
+  assert.equal(st.m.size, 0);
+  assert.deepEqual(saveRegistration({ user: ' Example', computer: 'desk-1' }, st), { user: 'E', computer: 'd' });
+  assert.equal(st.m.get(REG_KEY), '{"user":"E","computer":"d"}');
+  assert.deepEqual(registrationEnv(loadRegistration(st)), { MBR_USER_NAME: 'E', MBR_COMPUTER_NAME: 'd' });
+  st.setItem(REG_KEY, 'not json');
+  assert.equal(loadRegistration(st), null);
+  forgetRegistration(st);
+  assert.equal(st.m.size, 0);
+  assert.ok(isRegistrationStop('KERNEL32.DLL.WinExec is not implemented (called from 0040c42a)'));
+  assert.ok(!isRegistrationStop('ExitProcess(1)'));
 });
 
 // ------------------------------------------------------------ paths
 
 test('normalizeWinPath: relative, absolute, dots, slashes', () => {
   const n = (p, cwd) => { const r = normalizeWinPath(p, cwd); return `${r.drive}:\\${r.parts.join('\\')}`; };
-  assert.equal(n('.\\cfg.cfg'), 'C:\\ReACT\\cfg.cfg');
-  assert.equal(n('replay/vs00_0.rpd'), 'C:\\ReACT\\replay\\vs00_0.rpd');
-  assert.equal(n('C:/MeltyBlood//data00.p'), 'C:\\MeltyBlood\\data00.p');
-  assert.equal(n('..\\MeltyBlood\\.\\MBOP.mpg'), 'C:\\MeltyBlood\\MBOP.mpg');
-  assert.equal(n('\\ReACT\\00.p'), 'C:\\ReACT\\00.p');
+  assert.equal(n('.\\cfg.cfg'), 'C:\\Games\\MBACPC_EN\\cfg.cfg');
+  assert.equal(n('Replay/vs00_0.rpd'), 'C:\\Games\\MBACPC_EN\\Replay\\vs00_0.rpd');
+  assert.equal(n('C:/Games//MBACPC_EN/00.p'), 'C:\\Games\\MBACPC_EN\\00.p');
+  assert.equal(n('..\\Other\\.\\x.mpg'), 'C:\\Games\\Other\\x.mpg');
+  assert.equal(n('\\Games\\MBACPC_EN\\00.p'), 'C:\\Games\\MBACPC_EN\\00.p');
   assert.equal(n('..\\..\\..\\x'), 'C:\\x');
-  assert.equal(n('c:cfg.cfg'), 'C:\\ReACT\\cfg.cfg');
+  assert.equal(n('c:cfg.cfg'), 'C:\\Games\\MBACPC_EN\\cfg.cfg');
   assert.equal(n('D:foo'), 'D:\\foo');
-  assert.equal(n('cfg.cfg. '), 'C:\\ReACT\\cfg.cfg');
+  assert.equal(n('cfg.cfg. '), 'C:\\Games\\MBACPC_EN\\cfg.cfg');
+  assert.equal(n('replay/a.rpd', 'C:\\ReACT'), 'C:\\ReACT\\replay\\a.rpd');
   assert.throws(() => normalizeWinPath('\\\\server\\share'), /UNC/);
   assert.throws(() => normalizeWinPath('a*b'), /invalid/);
   assert.throws(() => normalizeWinPath(''), /empty/);
@@ -191,16 +221,17 @@ test('normalizeWinPath: relative, absolute, dots, slashes', () => {
 });
 
 test('resolveWinPath: mounts, case folding, outside', () => {
-  const r = resolveWinPath('c:\\react\\REPLAY\\Vs00_0.RPD');
-  assert.equal(r.mount.dir, 'ReACT');
+  const r = resolveWinPath('c:\\games\\mbacpc_en\\REPLAY\\Vs00_0.RPD');
+  assert.equal(r.mount.dir, 'MBAC');
   assert.deepEqual(r.rel, ['REPLAY', 'Vs00_0.RPD']);
-  assert.equal(r.key, 'react/replay/vs00_0.rpd');
-  assert.equal(resolveWinPath('C:\\MELTYBLOOD\\Data00.P').key, 'meltyblood/data00.p');
-  assert.equal(resolveWinPath('C:\\ReACT').key, 'react');
+  assert.equal(r.key, 'mbac/replay/vs00_0.rpd');
+  assert.equal(resolveWinPath('.\\effect\\SE000.ogg').key, 'mbac/effect/se000.ogg');
+  assert.equal(resolveWinPath('C:\\Games\\MBACPC_EN').key, 'mbac');
   assert.equal(resolveWinPath('C:\\Windows\\x.dll'), null);
-  assert.equal(resolveWinPath('C:\\ReACTX\\a'), null);
-  const custom = resolveWinPath('D:\\Games\\MB\\data01.p', { mounts: [{ path: 'D:\\Games\\MB', dir: 'MeltyBlood' }], cwd: 'D:\\Games\\MB' });
-  assert.equal(custom.key, 'meltyblood/data01.p');
+  assert.equal(resolveWinPath('C:\\Games\\MBACPC_ENX\\a'), null);
+  const two = { mounts: [{ path: 'C:\\ReACT', dir: 'ReACT' }, { path: 'D:\\Games\\MB', dir: 'MeltyBlood' }], cwd: 'C:\\ReACT' };
+  assert.equal(resolveWinPath('D:\\Games\\MB\\data01.p', two).key, 'meltyblood/data01.p');
+  assert.equal(resolveWinPath('..\\ReACT\\00.P', two).key, 'react/00.p');
 });
 
 test('matchWildcard: FindFirstFile semantics', () => {

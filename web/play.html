@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Play</title>
+<title>MELTY BLOOD Act Cadenza</title>
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -17,6 +17,8 @@
   #canvas { background: #000; display: block; outline: none; }
   #message { max-width: 70ch; }
   #message pre { white-space: pre-wrap; }
+  #registration { max-width: 70ch; }
+  #registration label { display: inline-block; margin: 0 1em .5em 0; }
   #fullscreen { font: inherit; font-size: .88em; padding: 2px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
   #sound { font: inherit; font-size: .88em; padding: 2px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; }
   #sound.waiting { border-color: currentColor; font-weight: 600; cursor: pointer; }
@@ -26,9 +28,9 @@
 </head>
 <body class="play">
 <div id="bar">
-  <h1>MELTY BLOOD ReACT</h1>
-  <span class="keys">Player 1: arrow keys, <kbd>N</kbd> <kbd>M</kbd> <kbd>,</kbd> <kbd>.</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> (<kbd>N</kbd> confirms)</span>
-  <a href="./settings.html">Settings</a>
+  <h1>MELTY BLOOD Act Cadenza</h1>
+  <span class="keys">Player 1: arrow keys, <kbd>N</kbd> <kbd>M</kbd> <kbd>,</kbd> <kbd>.</kbd> <kbd>J</kbd> <kbd>K</kbd> (<kbd>N</kbd> confirms).
+  Player 2: <kbd>T</kbd> <kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd>, <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> <kbd>A</kbd> <kbd>S</kbd>. <kbd>Esc</kbd> quits the game.</span>
   <a href="./index.html">Import page</a>
   <button id="fullscreen" type="button" hidden>Full screen (Alt+Enter)</button>
   <button id="sound" type="button" hidden></button>
@@ -36,6 +38,18 @@
 </div>
 <div id="stage">
   <p id="message" class="banner" hidden></p>
+  <form id="registration" class="banner" hidden>
+    <p>The game checks that it is registered on this computer. It compares <code>comap.dat</code> with a key made from
+    the first letter of the Windows user name, the first letter of the computer name, the processor and the Windows
+    version. A browser knows neither name, so type the two letters here, from the names of the computer the game was
+    registered on. They are kept in this browser only and are sent nowhere.</p>
+    <p id="reg-had" hidden>The letters stored in this browser did not pass. If the right letters do not pass either,
+    <code>comap.dat</code> was made for a processor or Windows version other than the one this port presents to the
+    game; the port does not change the check.</p>
+    <p><label>First letter of the Windows user name <input id="reg-user" size="2" maxlength="1" autocomplete="off" required></label>
+    <label>First letter of the computer name <input id="reg-computer" size="2" maxlength="1" autocomplete="off" required></label>
+    <button type="submit">Save and start again</button></p>
+  </form>
   <canvas id="canvas" width="640" height="480" tabindex="0"></canvas>
 </div>
 </body>

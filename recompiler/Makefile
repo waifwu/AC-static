@@ -1,6 +1,7 @@
 # Native macOS build of the recompiled mbacPC.exe (MELTY BLOOD Act Cadenza Ver.1.03A), and the
 # WebAssembly build of the same C for the browser. Copied from the ReACT port on 2026-12-04;
-# the title, compare and wasm targets below are as they were there and not adapted yet.
+# the title and compare targets below are as they were there and not adapted yet. The wasm
+# targets are used as they came (README.md, "The browser build").
 #
 #   make venv          create .venv with the Python dependencies
 #   make gen           recompile the exe to C in out/gen/

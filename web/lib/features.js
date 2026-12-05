@@ -23,12 +23,12 @@ export async function detectFeatures() {
   if (f.opfs) {
     try {
       const top = await navigator.storage.getDirectory();
-      const d = await top.getDirectoryHandle('mbr-feature-probe', { create: true });
+      const d = await top.getDirectoryHandle('mbac-feature-probe', { create: true });
       const h = await d.getFileHandle('probe', { create: true });
       f.mainThreadCreateWritable = typeof h.createWritable === 'function';
       const r = await probeInWorker();
       Object.assign(f, r);
-      await top.removeEntry('mbr-feature-probe', { recursive: true });
+      await top.removeEntry('mbac-feature-probe', { recursive: true });
     } catch (e) {
       f.opfsError = `${e.name}: ${e.message}`;
     }

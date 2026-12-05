@@ -3,7 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mountGameFs, VfsError, NeedsAsync } from '../../lib/vfs.js';
+import { mountGameFs as mountReal, VfsError, NeedsAsync } from '../../lib/vfs.js';
+import { FIXTURE_MOUNTS, FIXTURE_CWD } from '../fixtures/fixture-manifest.js';
+// the fixtures are a two-folder set (fixture-manifest.js): mount them as such
+const mountGameFs = (o) => mountReal({ mounts: FIXTURE_MOUNTS, cwd: FIXTURE_CWD, ...o });
 import { entryKey } from '../../lib/manifest.js';
 import { writeZip } from '../../lib/zip.js';
 import { FakeDirHandle, putFile, readFakeFile } from '../fixtures/fake-opfs.js';

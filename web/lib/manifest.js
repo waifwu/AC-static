@@ -1,17 +1,21 @@
 // The manifest of files the port needs, and the pure checks against it.
 //
-// Sizes are from BROWSER_PORT_PLAN.md §1.2. SHA-256 values were computed with
-// `shasum -a 256` from the extracted files (Appendix A recipe) on 2026-11-22;
-// they are facts about the files, not their contents.
+// Sizes and SHA-256 values were taken with `shasum -a 256` from one install of
+// MELTY BLOOD Act Cadenza Ver.B (PC), Ver.1.03A with the mirror moon English patch
+// v1.1, on 2026-12-04; they are facts about the files, not their contents.
 //
-// Hash policy (why the two kinds differ):
-//  - mbr.exe: `required`. The recompiled code is generated from exactly this
+// Hash policy:
+//  - mbacPC.exe: `required`. The recompiled code is generated from exactly this
 //    file, so any other exe is unusable. A mismatch is an error.
-//  - archives and the movie: `advisory`. Their hashes come from a single copy.
-//    The game finds data through each archive's own table, so the binding
-//    checks are the exact size and the table self-check (plan §5 Phase 1). A
-//    hash mismatch with both of those passing is reported as a warning (the
-//    file is kept and usable, but differs from the reference copy).
+//  - archives and the movie: `advisory`. Their hashes come from a single copy, so
+//    a mismatch at the exact size is a warning (the file is kept and usable, but
+//    differs from the reference copy). The archives are stored whole: this game's
+//    `.p` files do not have the table lib/pfile.js reads (it is ReACT's), so there
+//    is no table self-check and nothing is trimmed (no entry has `kind: 'p'` or
+//    `lookup`).
+//  - comap.dat: `none`. It is the registration made on the player's own computer
+//    and differs from install to install; only its size is checked here. Whether
+//    it fits is decided by the game itself (recompiler/README.md, "Registration").
 //
 // The hash is computed while the file is copied (lib/sha256.js), so it costs
 // CPU (about 180 MB/s in V8) but no extra I/O.
@@ -23,40 +27,32 @@ export const GAME_DIR = 'game';
 export const USER_DIR = 'user';
 export const STATE_FILE = 'import-state.json';
 
-/** Folders under game/ (and user/), matching the virtual drive layout in lib/paths.js. */
-export const REACT_DIR = 'ReACT';
-export const BASE_DIR = 'MeltyBlood';
+/** The one folder under game/ (and user/), mounted as the game folder (lib/paths.js). */
+export const GAME_FOLDER = 'MBAC';
 
-const f = (dir, name, size, sha256, extra = {}) => ({ dir, name, size, sha256, ...extra });
+const f = (name, size, sha256, extra = {}) => ({ dir: GAME_FOLDER, name, size, sha256, ...extra });
 
-// `lookup` says how the game finds entries in an archive (BROWSER_PORT_PLAN.md §1.2,
-// FUN_0043db20): `table: 'main'` with its slot in the general table, searched from slot
-// 0 up; `table: 'bgm'` with its slot in the music table (".\\bgm\\%02d.mp3" only);
-// `table: 'none'`, never opened (only checked to exist). lib/ptrim.js uses it to store
-// only what the game can read. Entries without `lookup` are stored whole.
+// What the game opens from its folder: the eight archives, the registration and, through
+// DirectShow, the opening movie. cfg.cfg, app.cfg and _Ranking.dat are the game's own
+// settings and records; it writes them itself (user area) and they are not imported.
 export const MANIFEST = Object.freeze([
-  f(REACT_DIR, 'mbr.exe', 585728, '2dbfbf2fc32042cce18208c77373e716eebaca7dd487337f773972116691a9aa',
-    { kind: 'exe', hashPolicy: 'required', note: 'English v2.0 executable (the disc exe is 548,864 bytes)' }),
-  f(REACT_DIR, '00.p', 112813273, 'b4228cf898c92762a578c33eeae064fff6e71a5dfc5e7caf83180be691556a0f', { kind: 'p', entries: 843, flags: 0, lookup: { table: 'main', slot: 3 } }),
-  f(REACT_DIR, '01.p', 371600936, '8616b745b53bcbdb5d8f9319f0c71ae2246561779f43ff3954c043abf0e3162f', { kind: 'p', entries: 98, flags: 0, lookup: { table: 'main', slot: 4 } }),
-  f(REACT_DIR, '02.p', 287670272, 'aca41bdeb569b53c309d07fa3f3366dbf168215b7f49bb673840194a38b67bb7', { kind: 'p', entries: 44, flags: 0, lookup: { table: 'main', slot: 5 } }),
-  f(REACT_DIR, '03.p', 11107326, 'd186f81f78435cfe375c96a5e352d7395bd51182b8e1cb8ae827e54d1a8e238f', { kind: 'p', entries: 91, flags: 0, lookup: { table: 'main', slot: 6 } }),
-  f(REACT_DIR, '04.p', 3927204, '9cdf4cc12f37c4f9191396506885823eb7418a93ef72872e7ce46c6123849faa', { kind: 'p', entries: 11, flags: 0, lookup: { table: 'main', slot: 7 } }),
-  f(REACT_DIR, '05.p', 711140, '5bea496a368a2186e8254901813c2e7d46e63954424752cdca7992ad5bdfe55c', { kind: 'p', entries: 179, flags: 0, lookup: { table: 'main', slot: 8 } }),
-  f(REACT_DIR, '06.p', 217595162, '37bdaebb296946d1980714179af257151c6c320b863a15910ba8780c8b300231', { kind: 'p', entries: 2881, flags: 0, lookup: { table: 'main', slot: 9 } }),
-  f(REACT_DIR, '10.p', 78988531, 'a2fc79af3bf31d4527da47d398d38227d2c79d331ade3f0a5b9206a6c31e39e4', { kind: 'p', entries: 36, flags: 1, lookup: { table: 'bgm', slot: 2 } }),
-  f(REACT_DIR, '00ft.p', 99030468, '4eb299049f6b7af2cc6f86698fed8048d5a3749e892587709d5a5db3f47224f7', { kind: 'p', entries: 475, flags: 0, lookup: { table: 'main', slot: 1 } }),
-  f(REACT_DIR, '07.p', 264607397, 'be7fade751e5522cd527d9ee52a8bea221f6e1273137ca476a56ed837f30ae57', { kind: 'p', entries: 98, flags: 0, lookup: { table: 'main', slot: 2 } }),
-  f(BASE_DIR, 'data00.p', 142109890, 'c430ec2ca92f91abf25f5d8670953a55a6017e4d897cabe8f1f87d8e90768f39', { kind: 'p', entries: 34, flags: 1, lookup: { table: 'bgm', slot: 4 } }),
-  f(BASE_DIR, 'data01.p', 221368791, 'ff13844ef10cc9e1567c2b418af927b755e721db6522e53866b74de52382973b', { kind: 'p', entries: 1432, flags: 0, lookup: { table: 'main', slot: 12 } }),
-  f(BASE_DIR, 'data02.p', 59938295, 'ff4a9765b4cd2e0eac9a7262c1836e129404efe2e2b3862d37751e27981e4cf8', { kind: 'p', entries: 238, flags: 0, lookup: { table: 'main', slot: 11 } }),
-  f(BASE_DIR, 'data03.p', 138797062, '7117f6a5288300aac184460195e3d724c01bfa5d079fe1b063f03ae86bc49b9d', { kind: 'p', entries: 76, flags: 0, lookup: { table: 'none' } }),
-  f(BASE_DIR, 'MBOP.mpg', 42405892, '19f38c3fcb8e1dc44e45c3636872b8323dc95e68bd34241568e881604d15f89a', { kind: 'movie' }),
+  f('mbacPC.exe', 876544, '7a0a30ee9a3a7c9f0b26809e274d256a3a5ba91683930ad3ba2077f1da1f70f7',
+    { kind: 'exe', hashPolicy: 'required', note: 'Ver.1.03A with the English patch v1.1' }),
+  f('00.p', 94888244, '83cdbc8e6ea3173f955db8b2ffbde21f2a381a28a2bc491838e83ddce08a1655', { kind: 'archive' }),
+  f('01.p', 42625493, '324ff02688b1088f6b5211deb2a4e65297a12aaf2ab403a8add770286a306376', { kind: 'archive' }),
+  f('02.p', 460825786, 'bf47507af39b71399e4019ec9fdc4c3d229a49dd4de5ba6cc43f1b6ba6ba2cb8', { kind: 'archive' }),
+  f('03.p', 3665421, 'c6e00951da987e1f277038e0777ce46440be814b0e43dd8b82b3884b3ef5f73e', { kind: 'archive' }),
+  f('04.p', 43958671, '063b026070869b0d72fdb2ebe64baf71ed409636a4eea2b07fca1759ba00e242', { kind: 'archive' }),
+  f('05.p', 459705930, '1e13fdfe233d146ee323a565f820930fd7f2e5d3e2dacd4660a55a0f9f0e8d38', { kind: 'archive' }),
+  f('06.p', 44754970, '8bbe318e09e0a2fdadd9bd4cb5866bc22d4ca2b6b6974e1c6c9c53f95df06cc2', { kind: 'archive' }),
+  f('10.p', 32763399, '25e3e7a1c96a15947b2023f838cf9c4f28e01ea442c413d011d4d33f9ad701db', { kind: 'archive' }),
+  f('MBAC_OP.mpg', 43743236, '71d12e8c4737df67f5765a7011613cc12ef2e1cd8f1fccb905a8c8b2226bb4f0', { kind: 'movie' }),
+  f('comap.dat', 1028, null, { kind: 'registration', hashPolicy: 'none', note: 'made by the registration on your own computer' }),
 ].map((e) => Object.freeze({ hashPolicy: 'advisory', ...e })));
 
-export const MANIFEST_TOTAL_BYTES = MANIFEST.reduce((s, e) => s + e.size, 0); // 2,052,671,639
+export const MANIFEST_TOTAL_BYTES = MANIFEST.reduce((s, e) => s + e.size, 0); // 1,227,808,722
 
-/** "ReACT/mbr.exe" */
+/** "MBAC/mbacPC.exe" */
 export const entryKey = (e) => `${e.dir}/${e.name}`;
 
 const lc = (s) => s.toLowerCase();
@@ -93,8 +89,7 @@ export function matchCandidates(manifest, candidates) {
         candidate: c,
         reason: c.size === entry.size
           ? `duplicate of ${chosen.path} (same size); the first one found is used`
-          : `wrong size: expected ${fmtBytes(entry.size)}, found ${fmtBytes(c.size)}` +
-            (entry.kind === 'exe' && c.size === 548864 ? ' (this is the disc exe; the English v2.0 patch replaces it)' : ''),
+          : `wrong size: expected ${fmtBytes(entry.size)}, found ${fmtBytes(c.size)}`,
       });
     }
     matches.push({ entry, candidate: chosen, rejected });
@@ -111,7 +106,7 @@ export function verifyEntry(entry, found) {
   const problems = [];
   const add = (check, expected, got, severity = 'error') => problems.push({ check, expected, found: got, severity });
   if (found.size !== entry.size) add('size', fmtBytes(entry.size), fmtBytes(found.size));
-  if (found.sha256 !== undefined && found.sha256 !== null && found.sha256 !== entry.sha256) {
+  if (entry.hashPolicy !== 'none' && found.sha256 !== undefined && found.sha256 !== null && found.sha256 !== entry.sha256) {
     add('sha256', entry.sha256, found.sha256, entry.hashPolicy === 'required' ? 'error' : 'warning');
   }
   if (entry.kind === 'p') {

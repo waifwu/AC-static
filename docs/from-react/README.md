@@ -9,4 +9,7 @@ These files were copied from the MELTY BLOOD ReACT port on 2026-12-04, as they w
 - `mp3_oracle.c`, `check_mp3.sh`, `tests-audio-README.md`: ReACT's test of its lifted MP3 decoder against the game's own code under Wine (they were `recompiler/tests/audio/`). This game's music is Ogg Vorbis; its sound tests are `recompiler/tests/audio/check_dsound.sh` and `recompiler/tools/sound_compare.py`.
 - `sound_check.py`: ReACT's check of a sound capture against its game's sound tables. `recompiler/tools/sound_check.py` is the one written for this game.
 
+- `web/`: the parts of ReACT's site that are tied to that game. Its settings page and controls page (`settings.html`, `settings.js`, `controls.html`, `lib/controls-*.js`), the readers and writers of its `app.cfg` and `cfg.cfg` (`lib/gamecfg.js`, `lib/cfgcfg.js`) with their tools and tests, the tools for its archives and disc images (`tools/plist.mjs`, `tools/check-trim.mjs`, `tools/extract.sh`), and its web notes (`README.md`, `PROGRESS.md`). They were moved out of `web/` so that no page of this site can write ReACT-format settings into this game's files. This game's site is `web/`.
+- `web_check.sh`: ReACT's comparison of its native and browser builds. This game's is `recompiler/tools/web_check.sh`.
+
 Nothing in this folder is kept in step with the ReACT repository.

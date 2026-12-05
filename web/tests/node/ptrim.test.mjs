@@ -5,7 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { readableEntries, keepRanges, trimPlan, OffsetMap, coverageProblems, mergeRanges, VIEW_ALIGN } from '../../lib/ptrim.js';
-import { mountGameFs } from '../../lib/vfs.js';
+import { mountGameFs as mountReal } from '../../lib/vfs.js';
+import { FIXTURE_MOUNTS, FIXTURE_CWD } from '../fixtures/fixture-manifest.js';
+// the fixtures are a two-folder set (fixture-manifest.js): mount them as such
+const mountGameFs = (o) => mountReal({ mounts: FIXTURE_MOUNTS, cwd: FIXTURE_CWD, ...o });
 import { entryKey } from '../../lib/manifest.js';
 import { FakeDirHandle, putFile } from '../fixtures/fake-opfs.js';
 import { makeTrimSet, tableOf, planOf, storedCopy } from '../fixtures/trim-set.js';

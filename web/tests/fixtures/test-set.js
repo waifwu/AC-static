@@ -1,8 +1,8 @@
-// A synthetic stand-in for the user's files: the same 16 file names and
-// folder split as the real manifest, filled with invented content, plus a
-// manifest built from that content. Used by Node and browser tests.
+// A synthetic stand-in for a player's files: 16 file names in two folders
+// (fixture-manifest.js), filled with invented content, plus a manifest built
+// from that content. Used by Node and browser tests.
 
-import { MANIFEST } from '../../lib/manifest.js';
+import { FIXTURE_MANIFEST as MANIFEST } from './fixture-manifest.js';
 import { sha256Hex } from '../../lib/sha256.js';
 import { sampleP, fakeBytes } from './gen-p.js';
 

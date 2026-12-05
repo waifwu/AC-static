@@ -15,7 +15,6 @@ import {
 } from './lib/import-client.js';
 import { DEFAULT_ROOT, getRoot, getDir, getFileIfExists, describeStorageError } from './lib/opfs.js';
 import { detectFeatures, unsupportedReason } from './lib/features.js';
-import { checkPArchive } from './lib/pfile.js';
 import { mountGameFs } from './lib/vfs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -104,7 +103,6 @@ async function refresh() {
     render();
     if (lastVerify.complete) setMessage('All files are imported and checked.', 'ok');
     await refreshStorage();
-    await fillLister();
     return lastVerify;
   } catch (e) {
     setMessage(describeStorageError(e), 'error');
@@ -155,7 +153,7 @@ async function addCandidates(list) {
 
 async function pickWithDirectoryPicker() {
   let dir;
-  try { dir = await window.showDirectoryPicker({ id: 'mbr-import', mode: 'read' }); }
+  try { dir = await window.showDirectoryPicker({ id: 'mbac-import', mode: 'read' }); }
   catch (e) { if (e.name === 'AbortError') return; throw e; }
   setMessage('Reading folder…');
   try { await addCandidates(await candidatesFromDirectoryHandle(dir)); setMessage(''); }
@@ -227,7 +225,7 @@ async function runDeepVerify() {
   return res;
 }
 
-// ------------------------------------------------------------ user area, clearing, lister
+// ------------------------------------------------------------ user area, clearing
 
 function confirmDialog(text, okLabel) {
   const d = $('confirm');
@@ -257,33 +255,6 @@ async function importUser(file) {
     const n = await withUserFs(async (fs) => fs.importUserZip(new Uint8Array(await file.arrayBuffer())));
     setMessage(`Restored ${n.length} files from ${file.name}.`, 'ok');
   } catch (e) { setMessage(`Could not restore ${file.name}: ${e.message}`, 'error'); }
-}
-
-async function fillLister() {
-  const sel = $('lister-file');
-  const keep = sel.value;
-  sel.textContent = '';
-  for (const f of (lastVerify ? lastVerify.files : [])) {
-    if (f.entry.kind !== 'p' || !f.record) continue;
-    const o = document.createElement('option');
-    o.value = f.key; o.textContent = f.key;
-    sel.append(o);
-  }
-  if (keep) sel.value = keep;
-  $('lister-go').disabled = sel.options.length === 0;
-}
-
-async function listArchive(key) {
-  const [dirName, name] = key.split('/');
-  const root = await getRoot(cfg.root);
-  const dir = await getDir(root, ['game', dirName]);
-  const h = dir && (await getFileIfExists(dir, name));
-  if (!h) return 'not imported';
-  const file = await h.getFile();
-  const r = await checkPArchive(async (o, l) => new Uint8Array(await file.slice(o, o + l).arrayBuffer()), file.size, { names: true });
-  const lines = [`${r.count} entries, flags ${r.flags}, self-check ${r.ok ? 'ok' : 'FAILED: ' + r.errors.join('; ')}`];
-  if (r.table) for (const e of r.table.entries) lines.push(`0x${e.offset.toString(16).padStart(8, '0')} ${String(e.size).padStart(10)} ${e.name}`);
-  return lines.join('\n');
 }
 
 // ------------------------------------------------------------ wiring
@@ -337,7 +308,6 @@ async function init() {
     try { await clearData('all', cfg); setMessage('All stored data deleted.'); } catch (e) { setMessage(e.message, 'error'); }
     await refresh();
   });
-  $('lister-go').addEventListener('click', async () => { $('lister-out').textContent = 'Reading…'; $('lister-out').textContent = await listArchive($('lister-file').value); });
   window.addEventListener('beforeunload', (ev) => { if (running) { ev.preventDefault(); ev.returnValue = ''; } });
   if (!why) await refresh();
   else render();

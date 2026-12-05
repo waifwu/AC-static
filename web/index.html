@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Import game files</title>
+<title>MELTY BLOOD Act Cadenza: import game files</title>
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -12,20 +12,20 @@
 <body>
 <header>
   <h1>Import your game files</h1>
-  <p class="lede">This page copies <strong>your own</strong> extracted MELTY BLOOD ReACT files into this browser's private storage
-  (the Origin Private File System) and checks them. Nothing is uploaded: the files stay on this computer.
-  Parts of the archives the game can never read are left out, so about 1.44 GB of the 2.05 GB is stored.
-  Prepare the files first with <a href="tools/extract.sh"><code>tools/extract.sh</code></a> (see the <a href="README.md">README</a>).
-  Then <a href="./play.html">play</a>; the original launcher's options are on the <a href="./settings.html">settings page</a>.</p>
+  <p class="lede">This page copies <strong>your own</strong> installed MELTY BLOOD Act Cadenza Ver.B files (Ver.1.03A with the
+  English patch v1.1) into this browser's private storage (the Origin Private File System) and checks them. Nothing is
+  uploaded: the files stay on this computer. Eleven files are stored whole, 1.23 GB in all. Then <a href="./play.html">play</a>.</p>
   <p id="unsupported" class="banner error" hidden></p>
 </header>
 
 <main>
 <section aria-labelledby="pick-h">
-  <h2 id="pick-h">1. Pick the folders with your files</h2>
-  <p>Pick the folder that holds both extracted folders, or each of them in turn
-  (the ReACT folder with <code>mbr.exe</code> and the <code>.p</code> archives, and the MELTY BLOOD folder with
-  <code>data00.p</code>&ndash;<code>data03.p</code> and <code>MBOP.mpg</code>). Files are found by name in any subfolder.</p>
+  <h2 id="pick-h">1. Pick the game folder</h2>
+  <p>Pick the folder the game is installed in: the one with <code>mbacPC.exe</code>, the archives <code>00.p</code>&ndash;<code>06.p</code>
+  and <code>10.p</code>, <code>MBAC_OP.mpg</code> and <code>comap.dat</code>. Files are found by name in any subfolder.
+  <code>comap.dat</code> is the registration made on your own computer; the game checks it when it starts, and the
+  <a href="./play.html">game page</a> explains what it asks for. The game's settings and records
+  (<code>cfg.cfg</code>, <code>app.cfg</code>, <code>_Ranking.dat</code>) are not imported: the game writes new ones.</p>
   <div class="row">
     <button id="pick-dir" type="button">Choose folder&hellip;</button>
     <label class="filebtn" id="pick-input-label">Choose folder&hellip;
@@ -33,8 +33,8 @@
     </label>
     <button id="pick-clear" type="button" class="secondary">Forget picked files</button>
   </div>
-  <div id="drop" class="drop" tabindex="0">or drop the folders here</div>
-  <p id="pick-summary" class="muted" aria-live="polite">No folders picked yet.</p>
+  <div id="drop" class="drop" tabindex="0">or drop the folder here</div>
+  <p id="pick-summary" class="muted" aria-live="polite">No folder picked yet.</p>
 </section>
 
 <section aria-labelledby="files-h">
@@ -91,12 +91,6 @@
   <details>
     <summary>Browser features</summary>
     <dl id="features" class="kv"></dl>
-  </details>
-  <details>
-    <summary>Archive table lister</summary>
-    <p class="muted">Lists the table of an imported <code>.p</code> archive (plan Appendix B). The list is shown here only.</p>
-    <div class="row"><select id="lister-file"></select><button id="lister-go" type="button" class="secondary">List</button></div>
-    <pre id="lister-out"></pre>
   </details>
 </section>
 </main>

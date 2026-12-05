@@ -1,6 +1,9 @@
 // Browser test helper: runs lib/vfs.js in 'sync' mode inside a dedicated
 // Worker (the plan §4.4 fallback host model) and reports back.
-import { mountGameFs } from '../../lib/vfs.js';
+import { mountGameFs as mountReal } from '../../lib/vfs.js';
+import { FIXTURE_MOUNTS, FIXTURE_CWD } from '../fixtures/fixture-manifest.js';
+// the fixtures are a two-folder set (fixture-manifest.js): mount them as such
+const mountGameFs = (o) => mountReal({ mounts: FIXTURE_MOUNTS, cwd: FIXTURE_CWD, ...o });
 import { makeTestSet } from '../fixtures/test-set.js';
 import { benchReads } from './bench-reads.js';
 

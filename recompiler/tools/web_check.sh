@@ -1,81 +1,87 @@
 #!/bin/bash
-# Checks the wasm build in a browser against the native build, run for run:
+# The browser build against the native build: the same runs in both, compared (README, "The browser build").
 #
-#   tools/web_check.sh BROWSER [MODE] [extra webrun.mjs options, e.g. --headless]
-#       BROWSER  chrome | firefox | safari       MODE  jspi (default) | asyncify
+#   tools/web_check.sh [--browser chrome|firefox] [--mode jspi|asyncify] [RUN ...]
+#       (from recompiler/, after make build, make wasm and tools/webrun.mjs import; about three minutes)
 #
-# Run from recompiler/, after `make build`, `make wasm` (or wasm-all) and
-# `node tools/webrun.mjs import --browser BROWSER`.
-#
-#   title   start-up to frame 1300: frame dumps at 60..1200 and two captures of the canvas
-#   rec5    port-work/scripts/vs_com_record5.txt: a whole VS COM match, win screen, SAVE
-#           REPLAY, with the oracle's full state set hashed every frame
-#   play5   port-work/scripts/play_replay_slot5.txt: playback of the reference-recorded
-#           replay VS04, hashed as the reference playback was
-#   snd5    the rec5 script with sound on (MBR_SOUND=1): the mixed output (MBR_SOUND_CAPTURE)
-#           and sound.log must be identical to native byte for byte, frames.log row for row
-#
-# All runs are unpaced on the virtual clock with MBR_EPOCH pinned, so native and browser
-# runs must agree frame for frame. Native baselines go to out/check/native (made once;
-# delete the folder to redo them), browser results to out/webrun/check-*.
+# Runs (default: all): demo  no input, title to the demonstration match, 8,000 frames
+#                      keys  tests/input/versus_keys.txt, a two-player match
+#                      pads  the same inputs on two scripted controllers
+#                      menu  tests/input/menu_arcade.txt, into an arcade match
+#                      movie the opening movie decoded and played
+#                      first a first start: no cfg.cfg, app.cfg or _Ranking.dat
+# Every run is unattended on the virtual clock with the date pinned and the sound mixed, logged
+# and captured but not played; the browser is headless. For each run, both sides must give
+#   - the same frames.log but for the elapsed column: hashes of the game's data, every frame
+#   - the same sound.log and the same captured sound, byte for byte
+#   - the same pictures, to within 2 levels (the two builds blend on different graphics back ends)
+# Native output goes to out/web_check/n_RUN, the browser's to out/webrun/wc_RUN.
 set -u
-browser=${1:?browser: chrome, firefox or safari}
-mode=${2:-jspi}
-shift; [ $# -gt 0 ] && shift
-extra=("$@")
-R=../port-work
-EPOCH=1795000000
-RANGES=0x7bfeec:0x29c0,0x7c28ac:0x29c0
-MASK=0x7c009e:2,0x7c01a2:0x2a,0x7c2a5e:2,0x7c2b62:0x2a
-DUMPS=60,180,300,600,900,1200
-GAME=${GAME_DIR:-$(ls -d ../port-work/prefix/drive_c/Games/MeltyBloodReACT ../../../../port-work/prefix/drive_c/Games/MeltyBloodReACT 2>/dev/null | head -1)}
-[ -f "$GAME/mbr.exe" ] || { echo "game folder not found: set GAME_DIR"; exit 2; }
-
-native() { # name, VAR=VALUE...
-    local name=$1; shift
-    local d=out/check/native/$name
-    [ -f "$d/frames/frames.log" ] && return
-    rm -rf "$d"; mkdir -p "$d"
-    env MBR_GAME_DIR="$GAME" MBR_DRIVE_C="$GAME/../.." MBR_OVERLAY="$d/overlay" MBR_LOG="$d/hle.log" MBR_OUT="$d/frames" \
-        MBR_HEADLESS=1 MBR_EPOCH=$EPOCH "$@" out/mbr_native > "$d/stderr.txt" 2>&1 || echo "native $name failed: $(head -1 "$d/stderr.txt")"
-}
-echo "== native baselines"
-native title MBR_EXIT_AT=1300 MBR_DUMP_AT=$DUMPS &
-native rec5 MBR_INPUT=$R/scripts/vs_com_record5.txt MBR_HASH=3 MBR_STATESET=$R/tools/stateset/stateset.txt MBR_WATCH=0x88babc:4,0xa47354:1 &
-native play5 MBR_INPUT=$R/scripts/play_replay_slot5.txt MBR_HASH=3 MBR_HASH_RANGES=$RANGES MBR_HASH_MASK=$MASK &
-native snd5 MBR_INPUT=$R/scripts/vs_com_record5.txt MBR_HASH=3 MBR_STATESET=$R/tools/stateset/stateset.txt MBR_WATCH=0x88babc:4,0xa47354:1 \
-    MBR_SOUND=1 MBR_SOUND_CAPTURE=out/check/native/snd5/capture.wav MBR_SOUND_LOG=1 &
-wait
-for n in title rec5 play5 snd5; do echo "  $n: $(head -1 out/check/native/$n/stderr.txt)"; done
-
-web() { # name, webrun options...
-    local name=$1; shift
-    node tools/webrun.mjs run --browser "$browser" --mode "$mode" --name "check-$browser-$mode-$name" --env MBR_EPOCH=$EPOCH "$@" ${extra[@]+"${extra[@]}"} | sed -n '2,$p' | grep -v '^results in' | sed 's/^/  /'
-}
-W=out/webrun/check-$browser-$mode
-echo "== title in $browser ($mode)"
-web title --env MBR_EXIT_AT=1300 --env MBR_DUMP_AT=$DUMPS --env MBR_CANVAS_AT=300,1200
-for f in 000060 000180 000300 000600 000900 001200; do
-    echo "  frame $f vs native: $(out/mbr_native --imgdiff out/check/native/title/frames/frame_$f.png $W-title/frames/frame_$f.png | grep -E 'pixels differing|cannot' | sed 's/^ *//')"
+cd "$(dirname "$0")/.."
+GAME=${GAME_DIR:-../port-work/prefix/drive_c/Games/MBACPC_EN}
+[ -f "$GAME/mbacPC.exe" ] || { echo "game folder not found: set GAME_DIR"; exit 2; }
+PY=${PYTHON:-.venv/bin/python}
+BROWSER=chrome; MODE=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --browser) BROWSER=$2; shift 2;;
+        --mode) MODE=(--mode "$2"); shift 2;;
+        *) break;;
+    esac
 done
-for f in 000300 001200; do
-    echo "  canvas $f vs its frame dump: $(out/mbr_native --imgdiff $W-title/frames/frame_$f.png $W-title/frames/canvas_$f.png | grep -E 'pixels differing|cannot' | sed 's/^ *//')"
+[ $# -gt 0 ] || set -- demo keys pads menu movie first
+O=out/web_check
+mkdir -p $O
+grep -v '^#' tests/input/versus_keys.txt > $O/keys.txt
+sed -E 's/press (RIGHT|LEFT|UP|DOWN) /press PAD1.\1 /; s/press N /press PAD1.B0 /; s/press M /press PAD1.B1 /
+        s/press COMMA /press PAD1.B2 /; s/press PERIOD /press PAD1.B3 /; s/press J /press PAD1.B4 /; s/press K /press PAD1.B5 /
+        s/press Z /press PAD2.B0 /; s/press X /press PAD2.B1 /; s/press C /press PAD2.B2 /; s/press V /press PAD2.B3 /
+        s/press A /press PAD2.B4 /; s/press S /press PAD2.B5 /
+        s/press G /press PAD2.DOWN /; s/press T /press PAD2.UP /; s/press F /press PAD2.LEFT /; s/press H /press PAD2.RIGHT /' $O/keys.txt > $O/pads.txt
+every() { seq -s, $1 $2 $3 | sed 's/,$//'; }   # at most 256 frames: MBR_DUMP_AT holds no more
+bad=0
+pair() { # name exit_frame input|- game_folder|- [VAR=value ...]
+    local n=$1 x=$2 in=$3 folder=$4; shift 4
+    local a=$O/n_$n b=out/webrun/wc_$n nat=() web=() kv
+    for kv in MBR_EPOCH=1165190500 MBR_HASH=1 MBR_SOUND=1 MBR_SOUND_LOG=1 MBR_EXIT_AT=$x "$@"; do nat+=("$kv"); web+=(--env "$kv"); done
+    [ "$in" = - ] || { nat+=("MBR_INPUT=$in"); web+=(--input "$in"); }
+    [ "$folder" = - ] || { nat+=("MBR_GAME_DIR=$folder"); web+=(--no-seed); }
+    rm -rf $a; mkdir -p $a
+    env MBR_HEADLESS=1 MBR_GAME_DIR="$GAME" MBR_DRIVE_C="${DRIVE_C:-$GAME/../..}" MBR_OVERLAY=$a/overlay MBR_LOG=/dev/null MBR_OUT=$a \
+        MBR_SOUND_CAPTURE=$a/capture.wav "${nat[@]}" out/mbac_native > $a/stdout.txt 2>&1 &
+    node tools/webrun.mjs run --browser $BROWSER --headless ${MODE[@]+"${MODE[@]}"} --name wc_$n --timeout 600 --env MBR_SOUND_CAPTURE=/out/capture.wav "${web[@]}" > $O/w_$n.txt 2>&1
+    wait
+    local ok=1 v
+    grep -q "MBR_EXIT_AT reached at frame $x" $a/stdout.txt || { echo "$n: the native run did not reach frame $x: $(head -1 $a/stdout.txt)"; ok=0; }
+    grep -q "MBR_EXIT_AT reached at frame $x" $O/w_$n.txt || { echo "$n: the browser run did not reach frame $x: $(grep -E '^(stop|failed|no report)' $O/w_$n.txt | head -1)"; ok=0; }
+    if [ $ok = 1 ]; then
+        v=$($PY tools/frames_equal.py $a/frames.log $b/frames/frames.log 2>&1) || ok=0
+        echo "$n: data: $(echo "$v" | head -2 | tr "\n" " ")"
+        cmp -s $a/sound.log $b/frames/sound.log && v="the same sound log ($(wc -l < $a/sound.log | tr -d ' ') lines)" || { v="ANOTHER sound log"; ok=0; }
+        cmp -s $a/capture.wav $b/capture.wav && v="$v, the same captured sound ($(wc -c < $a/capture.wav | tr -d ' ') bytes)" || { v="$v, ANOTHER captured sound"; ok=0; }
+        echo "$n: sound: $v"
+        v=$($PY tools/pictures_equal.py $a $b/frames) || ok=0
+        echo "$n: pictures: $v"
+        if ls $a/movie_*.png > /dev/null 2>&1; then
+            v=$($PY tools/pictures_equal.py $a $b/frames --prefix movie_) || ok=0
+            echo "$n: movie pictures: $v"
+        fi
+        echo "$n: browser: $(grep -E '^  memory' $O/w_$n.txt | sed 's/^  //')"
+    fi
+    [ $ok = 1 ] && echo "$n: PASS" || { echo "$n: DIFFERENCES"; bad=1; }
+}
+for r in "$@"; do
+    case $r in
+        demo)  pair demo 8000 - - MBR_MOVIE=end MBR_DUMP_AT=$(every 100 32 8000);;
+        keys)  pair keys 4210 $O/keys.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 2990 5 4200);;
+        pads)  pair pads 4210 $O/pads.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 2990 5 4200);;
+        menu)  pair menu 3200 tests/input/menu_arcade.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 1200 10 3190);;
+        movie) pair movie 3300 - - MBR_MOVIE=play MBR_MOVIE_DECODE=1 MBR_MOVIE_DUMP=1,5,10,20,30 MBR_DUMP_AT=$(every 200 15 3290);;
+        first) # the game folder without its settings and records, as a first start in a browser has it
+            F=$O/first_game; rm -rf $F; mkdir -p $F
+            for f in "$GAME"/*; do case "$(basename "$f")" in cfg.cfg|app.cfg|_Ranking.dat) ;; *) ln -s "$(cd "$(dirname "$f")" && pwd)/$(basename "$f")" $F/;; esac; done
+            pair first 3000 - $F MBR_MOVIE=end MBR_DUMP_AT=$(every 200 20 2990);;
+        *) echo "unknown run $r"; bad=1;;
+    esac
 done
-echo "  frames.log vs native: $(python3 tools/frames_equal.py out/check/native/title/frames/frames.log $W-title/frames/frames.log | sed -n '2p;$p' | tr '\n' ' ')"
-
-echo "== scripted match (rec5) in $browser ($mode)"
-web rec5 --input $R/scripts/vs_com_record5.txt --stateset $R/tools/stateset/stateset.txt --env MBR_HASH=3 --env MBR_WATCH=0x88babc:4,0xa47354:1
-python3 tools/frames_equal.py out/check/native/rec5/frames/frames.log $W-rec5/frames/frames.log | sed 's/^/  /'
-
-echo "== replay VS04 (play5) in $browser ($mode)"
-web play5 --input $R/scripts/play_replay_slot5.txt --env MBR_HASH=3 --env MBR_HASH_RANGES=$RANGES --env MBR_HASH_MASK=$MASK
-python3 tools/frames_equal.py out/check/native/play5/frames/frames.log $W-play5/frames/frames.log | sed 's/^/  /'
-echo "  against the reference playback (port-work/replays/vs04_seed5/playback_A):"
-python3 $R/tools/compare_hashes.py --segments 0,1 --scenes 1 $R/replays/vs04_seed5/playback_A/frames.log $W-play5/frames/frames.log | tail -5 | sed 's/^/    /'
-
-echo "== scripted match with sound on (snd5) in $browser ($mode)"
-web snd5 --input $R/scripts/vs_com_record5.txt --stateset $R/tools/stateset/stateset.txt --env MBR_HASH=3 --env MBR_WATCH=0x88babc:4,0xa47354:1 \
-    --env MBR_SOUND=1 --env MBR_SOUND_CAPTURE=/out/capture.wav --env MBR_SOUND_LOG=1
-python3 tools/frames_equal.py out/check/native/snd5/frames/frames.log $W-snd5/frames/frames.log | sed 's/^/  /'
-if cmp -s out/check/native/snd5/capture.wav $W-snd5/capture.wav; then echo "  capture: identical ($(wc -c < $W-snd5/capture.wav | tr -d ' ') bytes)"; else echo "  capture: DIFFERENT"; fi
-if cmp -s out/check/native/snd5/frames/sound.log $W-snd5/frames/sound.log; then echo "  sound.log: identical"; else echo "  sound.log: DIFFERENT"; fi
+[ $bad = 0 ] && echo "RESULT: PASS" || { echo "RESULT: DIFFERENCES"; exit 1; }

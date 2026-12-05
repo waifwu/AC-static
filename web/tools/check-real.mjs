@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Check extracted game files on disk against the manifest, in place, with the
-// same code the page uses (lib/manifest.js, lib/pfile.js, lib/sha256.js).
-// Prints one line per manifest file: status, size, hash verdict, table check.
-// Never prints archive contents or entry names.
+// Check a game folder on disk against the manifest, in place, with the same
+// code the page uses (lib/manifest.js, lib/sha256.js). Prints one line per
+// manifest file: status, size, hash verdict. Never prints file contents.
 //
 //   node web/tools/check-real.mjs <folder> [<folder>...]   [--no-hash]
 //
@@ -60,7 +59,7 @@ for (const { entry, candidate, rejected } of matches) {
     const v = verifyEntry(entry, { size: candidate.size, sha256, pcheck });
     if (v.status === 'error') bad++;
     const extra = pcheck ? ` table: ${pcheck.ok ? 'ok' : 'FAIL'} ${pcheck.count} entries, flags ${pcheck.flags}` : '';
-    console.log(`${v.status.toUpperCase().padEnd(8)} ${entryKey(entry).padEnd(20)} ${String(candidate.size).padStart(10)}${sha256 ? (sha256 === entry.sha256 ? ' sha256 ok' : ' sha256 DIFFERS') : ''}${extra}`);
+    console.log(`${v.status.toUpperCase().padEnd(8)} ${entryKey(entry).padEnd(20)} ${String(candidate.size).padStart(10)}${sha256 && entry.hashPolicy !== 'none' ? (sha256 === entry.sha256 ? ' sha256 ok' : ' sha256 DIFFERS') : ''}${extra}`);
     for (const p of v.problems) console.log(`         ${p.severity}: ${p.check}: expected ${p.expected}, found ${p.found}`);
   } finally { await fh.close(); }
 }

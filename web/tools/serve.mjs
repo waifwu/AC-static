@@ -3,11 +3,11 @@
 // needs no install). Serves on 127.0.0.1 only. OPFS needs a secure context, and
 // http://localhost / 127.0.0.1 count as secure.
 //
-//   node web/tools/serve.mjs [--port 8642] [--root web] [--build recompiler/out/web]
+//   node web/tools/serve.mjs [--port 8662] [--root web] [--build recompiler/out/web]
 //
 // /build/ is mapped to the locally built game (recompiler/out/web/, made by
 // `make -C recompiler wasm`), which play.html loads. That folder is generated from your
-// own mbr.exe and is not part of the repository.
+// own mbacPC.exe and is not part of the repository.
 //
 // Files are streamed and HEAD is answered, so large files cost no memory.
 //
@@ -53,7 +53,7 @@ export function safeJoin(root, urlPath) {
   return file === root || file.startsWith(root + sep) ? file : null;
 }
 
-export function startServer({ port = 8642, root = WEB_ROOT, build = DEFAULT_BUILD_DIR, onReport, handler, headers = {} } = {}) {
+export function startServer({ port = 8662, root = WEB_ROOT, build = DEFAULT_BUILD_DIR, onReport, handler, headers = {} } = {}) {
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x');
@@ -81,7 +81,7 @@ export function startServer({ port = 8642, root = WEB_ROOT, build = DEFAULT_BUIL
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
-  const port = arg('--port') ? Number(arg('--port')) : 8642;
+  const port = arg('--port') ? Number(arg('--port')) : 8662;
   const root = arg('--root') ? resolve(arg('--root')) : undefined;
   const build = arg('--build') ? resolve(arg('--build')) : undefined;
   const s = await startServer({ port, root, build });

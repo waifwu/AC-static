@@ -6,7 +6,7 @@ import { buildP, fakeBytes } from './gen-p.js';
 import { decodePTable, pEntryCount, pTableBytes } from '../../lib/pfile.js';
 import { sha256Hex } from '../../lib/sha256.js';
 import { trimPlan } from '../../lib/ptrim.js';
-import { REACT_DIR, BASE_DIR } from '../../lib/manifest.js';
+import { REACT_DIR, BASE_DIR } from './fixture-manifest.js';
 
 const ent = (name, size, seed) => ({ name, data: fakeBytes(size, seed) });
 

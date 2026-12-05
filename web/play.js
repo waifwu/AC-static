@@ -1,11 +1,12 @@
 // The game page: mounts the imported files, loads the locally built wasm and runs it.
 //
 // The wasm (recompiler/out/web/mbr-<mode>.mjs + .wasm) is built on this machine from the
-// user's own mbr.exe and is never part of the repository; the static server maps it to
+// user's own mbacPC.exe and is never part of the repository; the static server maps it to
 // ./build/. This page is only the host: canvas, keyboard, files, and the run report.
 //
-// Stored settings from the settings page apply where no URL parameter says otherwise
-// (lib/settings-store.js), except in unattended runs.
+// Stored settings apply where no URL parameter says otherwise (lib/settings-store.js),
+// except in unattended runs. The registration check's two letters are asked for on this page
+// when the check fails, and kept in this browser (lib/registration.js).
 //
 // URL parameters:
 //   mode=jspi|asyncify   which build to load (default: jspi when the browser has it)
@@ -14,6 +15,8 @@
 //   scaling=sharp|pixels|smooth|upscale  how the picture is enlarged (lib/settings-store.js SCALINGS;
 //                        default sharp, pixels in unattended runs); smooth=1 is scaling=smooth
 //   run=URL              a run configuration (JSON) for unattended runs, see recompiler/tools/webrun.mjs
+//   player=1             with run=: the page as a player gets it (stored settings, real time, keyboard,
+//                        registration letters from this browser); the configuration only adds to it
 //   sound=0|1            sound off or on (default: on when the game runs in real time, which is
 //                        always the case here except in unattended runs; MBR_SOUND)
 //   mute=1               sound runs, but through a gain of 0 (measurements without speakers)
@@ -29,28 +32,31 @@
 //   persist    false: do not write the user area back to OPFS when the run ends
 //   keys       [{ frame, code, down }] KeyboardEvents dispatched at those frames (tests the
 //              real keyboard path; scripts in env.MBR_INPUT bypass it)
-//   pads       [{ frame, pads: [...] }] Gamepad API states to inject; controls: MBR_CONTROLS text
-//              (lib/controls-host.js)
+//   pads       [{ frame, pads: [...] }] Gamepad API states to inject: each is what the game's
+//              controllers read from that frame on (recompiler/runtime/host_pad.c)
+//   localStorage  { key: text } put into this browser's localStorage before the page reads it,
+//              and taken out again when the run ends (player=1 runs: registration letters)
 //   audio      { autostart, mute, latency }: start the sound without a gesture (only where the
 //              browser allows autoplay), muted, with this latency in ms
 
 import { mountGameFs } from './lib/vfs.js';
-import { pageSettings, holdGameLock } from './lib/settings-store.js';
+import { GAME_FOLDER } from './lib/manifest.js';
+import { pageSettings, holdGameLock, isUnattended } from './lib/settings-store.js';
+import { loadRegistration, saveRegistration, registrationEnv, isRegistrationStop } from './lib/registration.js';
 import { hasJspi, installJspi } from './lib/jspi.js';
 import { createAudioOutput } from './lib/audio.js';
-import { attachControls } from './lib/controls-host.js';
 import { setupFullscreen } from './lib/fullscreen.js';
-import { portStartAppCfg, encodeCfgCfg, firstStartCfgBody, newSeed } from './lib/gamecfg.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-const prefs = pageSettings(params); // settings page + URL parameters (settings.html)
+const prefs = pageSettings(params); // stored settings + URL parameters
+const unattended = isUnattended(params);
 
 // The game folder as the game sees it. The same strings as in the native build, so that
 // paths the game keeps in memory are identical in both.
-export const GUEST_DIR = 'C:\\Games\\MeltyBloodReACT';
-export const BASE_DIR = 'C:\\Games\\MeltyBlood';
-const MOUNTS = [{ path: GUEST_DIR, dir: 'ReACT' }, { path: BASE_DIR, dir: 'MeltyBlood' }];
+export const GUEST_DIR = 'C:\\Games\\MBACPC_EN';
+const EXE_NAME = 'mbacPC.exe';
+const MOUNTS = [{ path: GUEST_DIR, dir: GAME_FOLDER }];
 
 function show(kind, html) {
   const m = $('message');
@@ -164,6 +170,37 @@ function wireSound(audio, autostart) {
   }
 }
 
+// ------------------------------------------------------------ registration letters
+// Shown when the game's registration check failed: the two letters it needs, kept in this browser.
+function askRegistration(had) {
+  const box = $('registration');
+  if (!box) return;
+  box.hidden = false;
+  $('reg-had').hidden = !had;
+  box.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (saveRegistration({ user: $('reg-user').value, computer: $('reg-computer').value })) location.reload();
+    else $('reg-user').focus();
+  });
+}
+
+// ------------------------------------------------------------ injected controllers (tests)
+// The state stamped F is what the latch of frame F reads; the runtime latches before it reports
+// the frame, so the frame being latched is frames + 1.
+function injectPads(host, list) {
+  const timeline = list.slice().sort((a, b) => a.frame - b.frame);
+  host.getGamepads = () => {
+    const now = (host.frames | 0) + 1;
+    let cur = [];
+    for (const t of timeline) { if (t.frame <= now) cur = t.pads || []; else break; }
+    return cur.map((p, i) => p && {
+      id: p.id || `injected pad ${i}`, index: i, connected: p.connected !== false, mapping: p.mapping ?? 'standard',
+      buttons: (p.buttons || []).map((v) => (typeof v === 'number' ? { value: v, pressed: v > 0.5 } : v)),
+      axes: p.axes || [],
+    });
+  };
+}
+
 // ------------------------------------------------------------ user-area helpers for unattended runs
 function emptyUserArea(fs) {
   const walk = (dir) => {
@@ -197,7 +234,7 @@ function readTree(FS, dir, out = []) {
 async function main() {
   layoutCanvas();
   window.addEventListener('resize', layoutCanvas);
-  const fullscreen = setupFullscreen({ stage: $('stage'), canvas: $('canvas'), button: $('fullscreen'), relayout: layoutCanvas, params, auto: !params.get('run'), scaling: prefs.scaling });
+  const fullscreen = setupFullscreen({ stage: $('stage'), canvas: $('canvas'), button: $('fullscreen'), relayout: layoutCanvas, params, auto: !unattended, scaling: prefs.scaling });
   window.mbrFullscreen = fullscreen;
   // The bar grows after this first layout (the full-screen, sound and Controls buttons, the
   // status), and a message can appear above the canvas: fit again whenever either changes size,
@@ -221,7 +258,9 @@ async function main() {
     const r = await fetch(params.get('run'), { cache: 'no-store' });
     if (!r.ok) { show('error', `Run configuration ${esc(params.get('run'))} could not be loaded (${r.status}).`); return; }
     cfg = { env: {}, files: {}, seed: [], collect: true, ...(await r.json()) };
+    for (const [k, v] of Object.entries(cfg.localStorage || {})) localStorage.setItem(k, v);
   }
+  const registration = unattended ? null : loadRegistration();
   const fail = async (msg, extra = {}) => {
     show('error', msg);
     if (cfg.report) await post(`${cfg.report}/__done`, JSON.stringify({ failed: true, message: msg.replace(/<[^>]+>/g, ''), userAgent: navigator.userAgent, ...extra }), 'application/json').catch(() => {});
@@ -258,7 +297,7 @@ async function main() {
   try {
     ({ default: createMbr } = await import(buildUrl));
   } catch (e) {
-    await fail(`The game build <code>build/${esc(buildName)}.mjs</code> was not found.<br>It is compiled on your machine from your own <code>mbr.exe</code> and is not part of this site:<br><code>make -C recompiler gen &amp;&amp; make -C recompiler wasm${mode === 'asyncify' ? ' WASM_MODE=asyncify' : ''}</code><br>then serve with <code>node web/tools/serve.mjs</code>, which maps <code>recompiler/out/web/</code> to <code>build/</code>.<br><small>${esc(e && e.message || e)}</small>`);
+    await fail(`The game build <code>build/${esc(buildName)}.mjs</code> was not found.<br>It is compiled on your machine from your own <code>mbacPC.exe</code> and is not part of this site:<br><code>make -C recompiler gen &amp;&amp; make -C recompiler wasm${mode === 'asyncify' ? ' WASM_MODE=asyncify' : ''}</code><br>then serve with <code>node web/tools/serve.mjs</code>, which maps <code>recompiler/out/web/</code> to <code>build/</code>.<br><small>${esc(e && e.message || e)}</small>`);
     return;
   }
 
@@ -269,27 +308,21 @@ async function main() {
     if (!r.ok) { await fail(`Seed file ${esc(s.url)} could not be fetched (${r.status}).`); return; }
     fs.writeFile(s.path, new Uint8Array(await r.arrayBuffer()));
   }
-  const exe = await fs.readAt(`${GUEST_DIR}\\mbr.exe`, 0, fs.size(`${GUEST_DIR}\\mbr.exe`));
-  const unattended = !!params.get('run');
-  // A first start in this browser: 32-bit colour and textures (lib/gamecfg.js PORT_START), with
-  // the cfg.cfg of a first start, without which the game would reset app.cfg to its own 16-bit
-  // defaults. Files that exist, imported or saved, are the player's and stay as they are.
-  if (!unattended && !fs.exists(`${GUEST_DIR}\\app.cfg`) && !fs.exists(`${GUEST_DIR}\\cfg.cfg`)) {
-    fs.writeFile(`${GUEST_DIR}\\app.cfg`, portStartAppCfg());
-    fs.writeFile(`${GUEST_DIR}\\cfg.cfg`, encodeCfgCfg(firstStartCfgBody(), newSeed()));
-  }
+  const exe = await fs.readAt(`${GUEST_DIR}\\${EXE_NAME}`, 0, fs.size(`${GUEST_DIR}\\${EXE_NAME}`));
   const env = {
     MBR_EXE: '/mbr.exe', MBR_GUEST_DIR: GUEST_DIR, MBR_OVERLAY: '/overlay',
     MBR_LOG: unattended ? '/out/hle.log' : '/dev/null', MBR_OUT: '/out/frames',
     ...(unattended ? {} : { MBR_FRAMES_LOG: '0' }),
     ...prefs.env,
+    ...registrationEnv(registration),
     ...cfg.env,
   };
   if (params.get('pace')) env.MBR_PACE = params.get('pace');
   if (params.get('sound')) env.MBR_SOUND = params.get('sound') === '0' ? '0' : '1';
 
   const host = makeHost(fs, cfg);
-  attachControls(host, { fs, guestDir: GUEST_DIR, unattended, runCfg: cfg }); // keys, controllers, the Controls panel
+  // The keys are the game's own (README.md, "Input"); there is no controls page for this game.
+  if (Array.isArray(cfg.pads)) injectPads(host, cfg.pads);
   host.onDisplayMode = fullscreen.gameMode; // the game's own full-screen setting (runtime/host_display.c)
   const audioCfg = cfg.audio || {};
   const audio = createAudioOutput({
@@ -341,7 +374,7 @@ async function main() {
   window.addEventListener('unhandledrejection', (e) => thrown(e.reason));
 
   status('Starting…');
-  holdGameLock(); // the settings page warns while the game runs (it writes its settings back)
+  holdGameLock(); // lets another page of the site see that the game is running (lib/settings-store.js)
   let Module;
   try {
     const arg = {
@@ -374,7 +407,7 @@ async function main() {
     }
   } catch (e) {
     const text = String(e && e.message || e);
-    // the build's memory is one fixed block of 480 MiB (recompiler/runtime/layout.h); see web-bundle/play.js
+    // the build's memory is one fixed block of 480 MiB (recompiler/runtime/layout.h)
     if (/out of memory|allocat|enough memory|memory pages/i.test(text)) {
       await fail(`The browser could not set aside the memory the game needs (480 MB in one block).<br><small>${esc(text)}</small>`, { outOfMemory: true });
     } else {
@@ -424,9 +457,30 @@ async function main() {
     display: fullscreen.gameState, // the game's display mode as last reported by the runtime (lib/fullscreen.js)
   };
   const ok = exitCode === 0;
-  status(ok ? `Stopped: ${host.stop ? host.stop.why : 'exit'}` : 'Stopped with an error');
-  if (!ok) show('error', `The game stopped: ${esc(host.stop ? host.stop.why : `exit code ${exitCode}`)}<pre>${esc(stderr.slice(-25).join('\n'))}</pre>`);
-  else if (!unattended) show('info', 'The game has ended. Reload the page to start it again.');
+  const why = host.stop ? host.stop.why : '';
+  // The game ends itself with ExitProcess: Esc does that (seen in this port; exit code 1).
+  const quit = /^ExitProcess\(/.test(why);
+  if (!unattended && isRegistrationStop(why)) {
+    status('Stopped: the registration check did not pass');
+    show('error', 'The game\'s registration check did not pass, so it did not start.');
+    askRegistration(!!registration);
+    summary.outcome = 'registration';
+  } else if (!unattended && quit) {
+    status('The game has ended');
+    show('info', 'The game has ended (<kbd>Esc</kbd> quits it). Reload the page to start it again.');
+    summary.outcome = 'quit';
+  } else {
+    status(ok ? `Stopped: ${why || 'exit'}` : 'Stopped with an error');
+    if (!ok) show('error', `The game stopped: ${esc(why || `exit code ${exitCode}`)}<pre>${esc(stderr.slice(-25).join('\n'))}</pre>`);
+    else if (!unattended) show('info', 'The game has ended. Reload the page to start it again.');
+    summary.outcome = ok ? 'ended' : 'error';
+  }
+  summary.message = $('message').hidden ? null : $('message').textContent;
+  const reg = $('registration');
+  summary.registrationShown = !!reg && !reg.hidden && reg.offsetHeight > 0;
+  summary.registrationNote = !!reg && !$('reg-had').hidden; // "the stored letters did not pass" is showing
+  summary.canvas = { width: $('canvas').width, height: $('canvas').height, cssWidth: $('canvas').clientWidth, cssHeight: $('canvas').clientHeight };
+  for (const k of Object.keys(cfg.localStorage || {})) localStorage.removeItem(k);
   window.mbrRun = { summary, stderr, host, Module };
 
   if (cfg.report) {
@@ -447,4 +501,4 @@ async function main() {
   }
 }
 
-main().catch((e) => { show('error', `Unexpected error: ${esc(e && e.stack || e)}`); });
+main().catch((e) => { console.error(e); show('error', `Unexpected error: ${esc(e && e.stack || e)}`); });

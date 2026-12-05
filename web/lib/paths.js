@@ -9,10 +9,9 @@
 
 /** Default mounts. The base-game path belongs to the HLE (registry / _Path.dat), so it is configurable. */
 export const DEFAULT_MOUNTS = Object.freeze([
-  Object.freeze({ path: 'C:\\ReACT', dir: 'ReACT' }),
-  Object.freeze({ path: 'C:\\MeltyBlood', dir: 'MeltyBlood' }),
+  Object.freeze({ path: 'C:\\Games\\MBACPC_EN', dir: 'MBAC' }),
 ]);
-export const DEFAULT_CWD = 'C:\\ReACT';
+export const DEFAULT_CWD = 'C:\\Games\\MBACPC_EN';
 
 export class PathError extends Error {
   constructor(code, msg) { super(msg); this.name = 'PathError'; this.code = code; }

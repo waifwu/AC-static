@@ -1,6 +1,6 @@
 # MELTY BLOOD Act Cadenza: browser port
 
-A port of MELTY BLOOD Act Cadenza (PC) to the browser by static recompilation: the game's exe is translated from x86 to C once, offline, and that C is compiled together with a small reimplementation of the Windows calls the game uses, first for macOS and later for WebAssembly.
+A port of MELTY BLOOD Act Cadenza (PC) to the browser by static recompilation: the game's exe is translated from x86 to C once, offline, and that C is compiled together with a small reimplementation of the Windows calls the game uses, for macOS and for WebAssembly.
 
 This is its own project. It began on 2026-12-04 as a copy of the MELTY BLOOD ReACT port's code (that repository at commit `e62cf5f`, plus the uncommitted changes then in its working tree) and does not depend on it: nothing here reads from it, and nothing there is changed for this.
 
@@ -20,10 +20,10 @@ No game file, generated code, screenshot or sound is ever committed (`.gitignore
 | `recompiler/runtime/` | The C runtime the lifted code runs on: memory, x87, the Windows calls, graphics, sound, input. |
 | `recompiler/runtime/game.h` | Every address and name that belongs to this particular exe. |
 | `recompiler/tests/` | Instruction-level tests of the lifter against real x86 under Wine. `tests/audio/` asks Wine's DirectSound three questions the sound layer had to answer; `tests/input/` holds the key scripts of the input checks. |
-| `recompiler/tools/` | Run and comparison scripts. `d3d_trace.py`, `frame_compare.py`, `refused_reach.py`, `sound_compare.py`, `sound_check.py`, `input_check.sh` and `movie_audio.py` are this project's; the rest is as copied from ReACT (see "Not adapted yet"). |
-| `web/` | The browser pages and file import, as copied from ReACT and not adapted. |
+| `recompiler/tools/` | Run and comparison scripts. `d3d_trace.py`, `frame_compare.py`, `refused_reach.py`, `sound_compare.py`, `sound_check.py`, `input_check.sh`, `movie_audio.py`, `web_check.sh` and `pictures_equal.py` are this project's, and `webrun.mjs` (the browser test harness) is adapted to it; the rest is as copied from ReACT (see "Not adapted yet"). |
+| `web/` | The browser side: the import page, the game page, the file-access library and their tests (see "The browser build" and `web/README.md`). |
 | `port-work/` | The reference run of the real game under Wine: `run_reference.sh` (its header is the log of what works) and `tools/`, among them `mbacprobe`, which takes frame pictures of the real game, presses keys in it and records what it does with DirectSound. |
-| `docs/from-react/` | ReACT's plan and progress notes, kept because code comments cite them, and some of its source files kept as models (`hle_fast.c`, `hle_ddraw.c`, its MP3 test and its sound check). They describe ReACT. |
+| `docs/from-react/` | ReACT's plan and progress notes, kept because code comments cite them, and some of its source files kept as models (`hle_fast.c`, `hle_ddraw.c`, its MP3 test and its sound check). `docs/from-react/web/` holds the parts of ReACT's site that are tied to that game: its settings and controls pages, their libraries and tests, its web notes. They describe ReACT. |
 
 ## Where it stands (2026-12-04)
 
@@ -32,6 +32,7 @@ No game file, generated code, screenshot or sound is ever committed (`.gitignore
 - **Lifter tests:** `make -C tests` passes (11,893 snippets). Its coverage check against the exe's instruction inventory is skipped: the test scripts still look for ReACT's `mbr.exe`.
 - **Native build:** `make build` links `out/mbac_native`. Run headless, it goes through the start-up, the warning screen, the logo, the title and its menu, and the demonstration matches and ranking screen the game shows when left alone, and round again: 24,000 frames without a stop. Pictures come from the game's Direct3D 9 calls, drawn with OpenGL (see "Graphics"), and of the 321 frames of the real game compared, 311 are the same in every pixel, 7 differ by one colour level in a few pixels, and the other three are accounted for (see "Against the real game's pictures"). Of the 160 imports, 146 have an implementation and 14 do not; none of the 14 is reached.
 - **Sound, keys, controllers and the opening movie work** (see "Sound, input and the opening movie"). With sound on, the 24,000 frames run without a stop. Everything the game does with DirectSound in a demonstration match and on the way from the title into an arcade match is the same as the real game's, call for call and byte for byte. Keys and virtual controllers steer the menus and a two-player match, and give the same frames as each other. The movie's sound and pictures are those ffmpeg decodes from the file. The whole of it together runs in real time with the window hidden. Nobody has listened to it yet: no run has sent sound to the Mac's speakers, and none has had a physical controller.
+- **The browser build runs and matches the native build** (see "The browser build"). `make wasm` compiles the same C with Emscripten; the import page stores the game's files in the browser and the game page runs it. In headless Chrome the same unattended runs give the same game data every frame, the same sound and the same pictures as the native build: the demonstration matches, a two-player match by keys and by controllers, the menus into an arcade match, the opening movie, and a first start with no settings files. The first two were also run in headless Firefox, with the same result. In real time it holds 59 frames a second with the sound path running. Nobody has seen or heard it in a browser window yet: every browser run so far was headless and muted.
 
 ```bash
 cd recompiler
@@ -40,6 +41,7 @@ make gen           # exe -> C in out/gen/
 make build -j8     # -> out/mbac_native
 make refused       # are the refused instructions dead code?
 make -C tests      # lifter tests
+make wasm -j8      # -> out/web/mbr-jspi.mjs and .wasm, the browser build (needs Emscripten)
 ```
 
 Plain `make` is `gen`, `build` and then `run`, and `run` opens the game's window.
@@ -254,6 +256,72 @@ ffmpeg -i MBAC_OP.mpg -f s16le -ac 2 -ar 44100 out/run/mov/ffmpeg_audio.raw
 
 Not verified: what the real game shows around the movie (its first and last frames, a key pressed to skip it), and the movie in a visible window since phase 5.
 
+## The browser build
+
+`make wasm` compiles the lifted C and the runtime with Emscripten (7.0.1 here) into `recompiler/out/web/mbr-jspi.mjs` and `.wasm`; `make wasm WASM_MODE=asyncify` makes `mbr-asyncify`, for browsers without WebAssembly stack switching. Like the native build it is made from your own exe and is never committed. No runtime C file needed a change for it.
+
+What differs from the native build is the host side only:
+
+- **Files** come from the browser's private storage (OPFS). The import page (`web/index.html`) copies eleven files there and checks them: `mbacPC.exe` by size and hash (any other exe is useless), the eight archives and the movie by size, with a hash that only warns, and `comap.dat` by size alone, since it differs from install to install. They are stored whole, 1,227,808,722 bytes. The game's own `cfg.cfg`, `app.cfg` and `_Ranking.dat` are not imported: it writes them itself, into a separate area of the storage that survives from one start to the next.
+- **Memory** is one fixed block of 480 MiB: the guest's address space up to 0x1A000000, used as it is, and 64 MiB for the host.
+- **Pictures** go to a WebGL2 canvas, **sound** to an AudioWorklet, **keys** come from keyboard events and **controllers** from the Gamepad API.
+
+```bash
+cd recompiler
+make wasm -j8
+node tools/webrun.mjs import --headless    # the game files into the test browser's storage, once per browser
+tools/web_check.sh                         # six runs, native against browser (about two minutes)
+node ../web/tools/serve.mjs                # the site at http://localhost:8662/ : import page, then play.html
+```
+
+`tools/webrun.mjs` runs the game page in Chrome or Firefox with a profile of its own under `out/browser-profiles/`, hands it a run configuration, and collects what a native run writes to disk. It serves on port 8672. `--headless` keeps the browser off the screen, and without `--audible` the browser is muted.
+
+### Against the native build
+
+`tools/web_check.sh` makes the same unattended run in both builds, date pinned, sound mixed and captured but not played, and compares them. The numbers below are headless Chrome 159 with the stack-switching build:
+
+| Run | Frames | Game data, every frame | Sound log and captured sound | Pictures |
+|---|---|---|---|---|
+| `demo`: no input, the title and the demonstration matches | 8,000 | the same | the same (2,719 log lines, 23.5 MB) | 247 of 247 the same in every pixel |
+| `keys`: `tests/input/versus_keys.txt`, a two-player match | 4,210 | the same | the same | 243 of 243 |
+| `pads`: the same inputs on two scripted controllers | 4,210 | the same | the same | 243 of 243 |
+| `menu`: `tests/input/menu_arcade.txt`, into an arcade match | 3,200 | the same | the same | 175 of 200; the other 25 differ by one colour level in at most 62 pixels |
+| `movie`: the opening movie decoded and played | 3,300 | the same | the same, the movie's sound included | 207 of 207, and 5 of 5 movie pictures |
+| `first`: no `cfg.cfg`, `app.cfg` or `_Ranking.dat` | 3,000 | the same | the same | 140 of 140 |
+
+"Game data" is `frames.log`: hashes of the exe's data section in 256 KB pieces, taken every frame. The one-level differences in `menu` are blending done by two graphics back ends (OpenGL natively, WebGL on Metal in the browser); the game's data is the same in those frames.
+
+Also run:
+
+- **The Asyncify build** in Chrome, and **Firefox 161** (headless, stack-switching build): `demo` and `keys` pass in both.
+- **Controllers through the Gamepad API.** The inputs of `pads` given as injected Gamepad API states (`webrun.mjs --pads`, two standard-layout pads) give the same data in all 4,210 frames, the same 243 pictures and the same sound log as the scripted controllers.
+- **What the canvas shows.** The pictures above are the game's back buffer read back. The canvas itself, captured by the page at three frames and at five movie positions, is the same in every pixel, the right way up and opaque. With sharp scaling at twice the size it equals the back buffer enlarged two times; at the page's default size (692x519 in the test window) one picture was looked at and is right.
+- **24,000 frames** unattended with sound, without a stop.
+- **The site's own tests**: `node --test web/tests/node` (52 tests) and `node web/tests/run-browser.mjs chrome firefox` (19 tests of the import and the file access on real browser storage, with invented files) pass.
+
+### The pages as a player gets them
+
+Unattended runs skip what a player's page does, so `webrun.mjs --player` loads the page as it is for a player (real time, keyboard, default scaling, its own storage) and only adds an exit frame and the collection of results. Checked that way, headless and muted:
+
+- **Nothing set at all.** One run was given only an exit frame: today's date, the opening movie played, the page's default size and scaling, sound path on. It ran its 3,400 frames at 59.1 a second, and the canvas showed the movie at frame 1500 and the title at frame 3350.
+- **First start.** With nothing but the imported files, the game starts windowed in 32-bit colour and writes its three files. A second run finds them in the browser's storage.
+- **Keys.** Real keyboard events (dispatched by the page at given frames) take the game from the title through the menus into an arcade match, as the script does in the unattended run. The opponent it met was another one; why was not traced.
+- **Esc** ends the game: it calls `ExitProcess(1)`. The page then says the game has ended and how to start it again. That the real game does the same was not checked.
+- **Registration.** See "Registration": the page asks for two letters when the check fails. With the right letters in the browser's storage the game starts; with none it stops at the check and the page puts up its form (the run reports the form as displayed). Typing into the form and saving was not exercised.
+- **Real time.** Through the movie and the menus into a two-player match, 5,859 frames took 99.2 s (59.1 a second; frame intervals averaged 16.76 ms), with five frames longer than 40 ms (at frames 2999, 3832, 4656, 4990 and 5161; the longest 144 ms). The first is where the movie ends; what the others coincide with was not looked at. The sound path ran throughout: 33,200 blocks played with no underrun; 4,879 of 9.8 million samples were dropped by the worklet, which was not looked into. Headless Chrome has no display to keep step with, so these figures say that the build is fast enough, not how it looks on a screen.
+
+Memory in these runs: of the 416 MiB guest space, at most 273 MiB held anything. The heap's parts peaked at 13 of 32 MiB (small blocks), 237 of 304 MiB (large blocks) and 29 of 48 MiB (sound buffers and file views), all in the demonstration matches. The sizes of those parts came with the copy and were measured for ReACT; this game fits them in everything run so far, and a run that did not would stop by name.
+
+The first frame appears about one second after the page's script starts (Chrome, files already imported).
+
+### Not adapted, not verified
+
+- **No settings or controls page.** ReACT's were tied to its settings files and are in `docs/from-react/web/`. The page uses its defaults (picture fitted to the window with sharp scaling, sound on) and the game's own keys; the game's options are those on its own OPTIONS screen. The page's URL parameters still work (`web/play.js`).
+- **Nobody has looked at it or heard it.** Every browser run was headless and muted, by choice. A visible window, sound from the speakers, a person's own key presses, a physical controller, full screen (`web/lib/fullscreen.js`, whose own test was not run here) and the import through the folder picker by hand are all untried.
+- **Safari and phones** were not run, nor a screen with two device pixels per CSS pixel (the test browsers have one).
+- **Hosting.** The site expects the build under `build/`, which `web/tools/serve.mjs` maps to `recompiler/out/web/`. Nothing is packaged for a static host, and nothing was deployed.
+- **The frame wait in a visible window** (waiting for the display, as against a timer) has only run headless.
+
 ## The frame hook
 
 The game's main loop (0x44cfc9 on) draws a frame, calls its frame limiter (0x44bc40) and then `Present`. The limiter measures the time since its last call, sleeps 1 ms, and spins on the clock until one frame time has passed. It also keeps the game's frame count, its "load" figure and the title-bar text.
@@ -268,7 +336,7 @@ Checks:
 - **The hook changes nothing the game computes.** `MBR_HOST_WAIT=0` leaves the wait to the game's own sleep and spin. With the movie ended at once (`MBR_MOVIE=end`), 5,000 frames give the same frame dumps either way, and the hashes of the game's data differ only in the three pieces that hold its timers. The movie was left out because the two ways part there: with the game's own wait the movie lasts 3,183 frames instead of 2,100. The cause is the headless clock, not the movie. The movie follows the sound clock, which is the virtual clock without the microsecond it creeps at every reading (`hle_sound_clock` and `hle_clock_frame` in `runtime/hle_thread.c`). With the host's wait a frame's time passes in one step and no creep is left over. With the game's own wait the limiter reads the clock until the frame's time is up, and that part of the time is creep: the sound clock advanced 11.0 ms a frame instead of 16.7. So in that one diagnostic setting all sound runs a third slow against the frames. How the 16.7 ms divide between the limiter's sleeps and its clock readings was not counted.
 - **Real time.** Paced without a window and without sound, 1,200 frames ran at 59.7 per second, and the game's title bar read "60 fps". The wait first followed a schedule of its own, which left the limiter spinning for the difference every frame (about 38,000 clock reads a frame); aiming at the limiter's deadline brought that down to a few.
 
-Not checked: the browser's variant of the wait and of showing the frame, which has not been compiled here; and the case of the game's "Increase CPU priority level" option, where the limiter does not sleep and the host waits at its entry instead.
+Not checked: the case of the game's "Increase CPU priority level" option, where the limiter does not sleep and the host waits at its entry instead. The browser's variant of the wait and of showing the frame has run headless only (see "The browser build").
 
 ## Registration
 
@@ -281,6 +349,13 @@ The port does not change the check and does not write `comap.dat`. With the refe
 
 On a mismatch the game calls `WinExec`, which has no implementation, so the run stops there by name.
 
+In the browser there is no Windows drive and no host name to ask. The build reports the names given in `MBR_USER_NAME` and `MBR_COMPUTER_NAME` and otherwise `user` and `PC`. Only the first letter of each matters (checked natively: a run given just the two letters passes the check and computes the same data as one given the names). So:
+
+- The game page (`web/play.html`) starts the game with the two letters kept in this browser's `localStorage`, if there are any. When the run stops at the check, it says so and asks for the first letter of the Windows user name and of the computer name the game was registered under, keeps them (`web/lib/registration.js`) and starts again. They are not put in the address and are sent nowhere. The page does not try letters by itself.
+- The test harness (`tools/webrun.mjs`) works the names out as the native build does and hands them to the test browser in the run configuration, on this computer only. It does not print them or write them to its report.
+
+What the page cannot supply is the other half of the key. A `comap.dat` registered on another computer was made for that computer's processor and Windows version, and fails whatever the letters are; the page says so after a second failure. See "Open questions".
+
 ## What was changed after the copy
 
 - No ReACT address is left in live runtime code (there were 53 uses in 9 files; another 26 sit in six tool scripts, listed below as not adapted). The fast-path file's were removed with it, image bounds became `IMAGE_LO`/`IMAGE_HI`, and the rest are names in `runtime/game.h`. Those not found in this exe yet are 0 there, and each use tests for that and stays off. The two exes are laid out almost alike, so a leftover ReACT address would hit real but different code or data.
@@ -291,18 +366,17 @@ On a mismatch the game calls `WinExec`, which has no implementation, so the run 
 
 ## Not adapted yet
 
-- Environment variables and symbols still carry ReACT's `MBR_` prefix.
-- `runtime/hle_file_web.c`, the browser's file layer, and where the browser build gets a user and computer name.
+- Environment variables and symbols still carry ReACT's `MBR_` prefix, and the browser build's files are still named `mbr-*`.
 - `tests/run_tests.py` and `tests/lib/harness.py` look for `mbr.exe` for the coverage check, and `tools/inventory.py` labels ReACT's `_ftol` address.
-- The wasm targets have not been built here, so the browser-only code paths (one of them edited, in `hle_input.c`) have never been compiled in this project.
-- `recompiler/tools/` (`web_check.sh`, `pad_check.sh`, `pad_script.py`, `pad_timeline.py`, `pad_training.py`, `compare_trace.py`, `frame_stats.py`, `inventory.py`) and the Makefile's `title`, `compare` and `wasm` targets refer to ReACT's addresses, recordings or screenshots. None of them was run here.
-- `web/` is ReACT's site as it was.
+- `recompiler/tools/` (`pad_check.sh`, `pad_script.py`, `pad_timeline.py`, `pad_training.py`, `compare_trace.py`, `frame_stats.py`, `inventory.py`, `pace_sim.mjs`, `sound_servo_sim.mjs`) and the Makefile's `title` and `compare` targets refer to ReACT's addresses, recordings or screenshots. None of them was run here.
+- In `web/`: `lib/pfile.js` and `lib/ptrim.js` read ReACT's archive table and store archives without the parts that game cannot read. This game's archives have another header (ReACT's reader takes one for a table of 2.4 billion entries), so its manifest marks no file for either and stores everything whole. The code stays because the import and file-access code is built around it, and the site's tests exercise it with a two-folder set of invented files (`web/tests/fixtures/fixture-manifest.js`). The heap sizes in `runtime/layout.h` and the block-cache and read-ahead sizes in `web/play.js` are ReACT's measurements.
+- There is no settings page and no controls page (see "The browser build").
 
 ## Open questions
 
 - **The loading screen in unattended runs.** A headless run never shows it (see "Against the real game's pictures"), so its picture is only checked by a real-time run. Whether the browser build should keep it up for a minimum time is not decided.
 - **F12's effect.** What the game draws into a texture after F12 (see "Graphics"), and whether the port needs it.
-- **Registration in the browser.** Which user and computer name the browser build reports, and what it does for someone whose `comap.dat` was written on another machine, are not decided.
+- **Registration for other people.** The page asks for the two letters, which is enough for a `comap.dat` written under the same processor and Windows version as the runtime reports: this install's, made under Wine on this Mac. Anyone else's file fails on those two parts. What a public page should do about that is not decided; the port neither changes the check nor writes the file.
 - **Dialog 106's hidden number.** The detail dialog's code sets and reads an integer in control 1057, which the dialog does not have, and stores it at 0x93764c. What it does is not traced.
 - **Direct3D 9 use in a real match.** The reference trace ends at the title screen. Since then the menus, character select, the start of an arcade match and a short two-player match have run without reaching anything unimplemented, the first three also compared with the real game. A whole played match, the other modes and the options screens have not been run, on either side.
 - **How loud a busy fight should be.** See "Sound": the port clips where the sum of the effects goes over full scale, and what the real DirectSound did is not known.

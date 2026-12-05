@@ -8,7 +8,10 @@
 import { entryKey, fmtBytes } from '../../lib/manifest.js';
 import { planImport, startImport, startDeepVerify, quickVerify, clearData, removeExtras, storageInfo, candidatesFromDirectoryHandle } from '../../lib/import-client.js';
 import { getRoot, getDir, writeWholeFile } from '../../lib/opfs.js';
-import { mountGameFs } from '../../lib/vfs.js';
+import { mountGameFs as mountReal } from '../../lib/vfs.js';
+import { FIXTURE_MOUNTS, FIXTURE_CWD } from '../fixtures/fixture-manifest.js';
+// the fixtures are a two-folder set (fixture-manifest.js): mount them as such
+const mountGameFs = (o) => mountReal({ mounts: FIXTURE_MOUNTS, cwd: FIXTURE_CWD, ...o });
 import { readZip } from '../../lib/zip.js';
 import { detectFeatures } from '../../lib/features.js';
 import { makeTestSet } from '../fixtures/test-set.js';

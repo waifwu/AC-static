@@ -17,8 +17,8 @@
 // The pointer is hidden after 2 s without movement over the stage.
 //
 // Escape: in Chromium the page asks for Keyboard Lock on Escape while fullscreen, so a short
-// press reaches the game, where the page makes it Pause (lib/controls-model.js, PAGE_PAUSE: the
-// original quits on Esc), and holding Escape leaves fullscreen (the browser says so). Elsewhere
+// press reaches the game, which quits on Esc as the original does (this game's page does not
+// remap it), and holding Escape leaves fullscreen (the browser says so). Elsewhere
 // Escape leaves fullscreen at once and the game does not get it. Every change of fullscreen
 // releases all keys, so none stays held.
 //

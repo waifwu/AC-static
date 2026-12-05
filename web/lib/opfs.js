@@ -1,18 +1,17 @@
 // Small OPFS helpers shared by the import worker, the page and the file-access
-// module. Everything lives under one OPFS directory (default "mbr"):
+// module. Everything lives under one OPFS directory (default "mbac"; its own
+// name, so that this site and the ReACT one can share an origin):
 //
-//   mbr/
+//   mbac/
 //     import-state.json        completion records; the only proof a file is imported
-//     game/ReACT/...            imported files (written only by the import worker)
-//     game/MeltyBlood/...
-//     user/ReACT/...            files the game writes (cfg, replay/*.rpd, saves)
-//     user/MeltyBlood/...
+//     game/MBAC/...            imported files (written only by the import worker)
+//     user/MBAC/...            files the game writes (cfg.cfg, app.cfg, _Ranking.dat, Replay)
 //
 // A different root name isolates tests from a real import.
 
 import { GAME_DIR, USER_DIR, STATE_FILE } from './manifest.js';
 
-export const DEFAULT_ROOT = 'mbr';
+export const DEFAULT_ROOT = 'mbac';
 export const STATE_VERSION = 1;
 
 export const inWorker = typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope;

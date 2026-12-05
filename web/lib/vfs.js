@@ -65,7 +65,7 @@ const USER_LIMIT_WARN = 64 << 20;
  * Mount the virtual drive.
  * options:
  *   mode: 'async' | 'sync'          (default 'async'; 'sync' needs a dedicated Worker)
- *   root: OPFS directory name       (default 'mbr'), or rootHandle: a FileSystemDirectoryHandle
+ *   root: OPFS directory name       (default 'mbac'), or rootHandle: a FileSystemDirectoryHandle
  *   mounts, cwd                     (lib/paths.js DEFAULT_MOUNTS / DEFAULT_CWD)
  *   blockSize, cacheBytes           (default 1 MiB / 64 MiB in async mode, no cache in sync mode;
  *                                    cacheBytes 0 disables the cache)

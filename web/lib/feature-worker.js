@@ -3,7 +3,7 @@
   const out = { workerSyncAccessHandle: false, syncHandleReadOnlyShared: null };
   try {
     const top = await navigator.storage.getDirectory();
-    const d = await top.getDirectoryHandle('mbr-feature-probe', { create: true });
+    const d = await top.getDirectoryHandle('mbac-feature-probe', { create: true });
     const h = await d.getFileHandle('probe', { create: true });
     if (typeof h.createSyncAccessHandle !== 'function') { self.postMessage(out); return; }
     const a = await h.createSyncAccessHandle();
