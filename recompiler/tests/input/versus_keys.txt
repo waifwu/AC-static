@@ -1,0 +1,51 @@
+# A two-player match with keys (tools/input_check.sh): N at the title, DOWN and N for VERSUS,
+# N for VS PLAYER, then N and Z choose character, colour, handicap and stage for the two
+# players. From frame 3000, in the match: each player's four directions, two diagonals and six
+# buttons (player 1: arrows, N M , . J K; player 2: G T F H, Z X C V A S). Player 1's fourth
+# button and both sixth buttons come later, from 3800: pressed in the row with the others (at
+# 3520, 3600 and 3620) they changed nothing in the picture.
+# A headless run with MBR_MOVIE=end; frame numbers are that run's.
+1300 press N 6
+1500 press DOWN 6
+1600 press N 6
+1700 press N 6
+1900 press N 6
+1950 press Z 6
+2100 press N 6
+2150 press Z 6
+2300 press N 6
+2350 press Z 6
+2500 press N 6
+2550 press Z 6
+3000 press RIGHT 40
+3020 press F 40
+3060 press LEFT 40
+3080 press H 40
+3120 press UP 8
+3140 press T 8
+3200 press DOWN 40
+3220 press G 40
+3260 press DOWN 30
+3260 press RIGHT 30
+3280 press G 30
+3280 press F 30
+3320 press UP 8
+3320 press LEFT 8
+3340 press T 8
+3340 press H 8
+3400 press N 6
+3420 press Z 6
+3440 press M 6
+3460 press X 6
+3480 press COMMA 6
+3500 press C 6
+3540 press V 6
+3560 press J 6
+3580 press A 6
+3800 press PERIOD 6
+3900 press K 6
+3920 press S 6
+4000 press K 6
+4000 press J 6
+4020 press S 6
+4020 press A 6

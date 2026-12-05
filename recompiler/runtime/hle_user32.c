@@ -357,6 +357,18 @@ static uint32_t u_PeekMessageA(HleCtx *c)
     return 1;
 }
 
+/* The game posts WM_QUIT to the thread of a music stream it is deleting (0x421431, 0x4214f4)
+ * and then waits for that thread. The thread never reads messages: it waits on its buffer's
+ * events (0x421190) and ends on the one the Stop before the post signals. Windows gives a
+ * thread a message queue only once it calls a message function, so there the post fails with
+ * ERROR_INVALID_THREAD_ID; so it does here. The main thread (id 0x100) has a queue. */
+static uint32_t u_PostThreadMessageA(HleCtx *c)
+{
+    if (ARG(0) == 0x100u) hle_stop("PostThreadMessageA to the main thread is not implemented");
+    g_last_error = 1444; /* ERROR_INVALID_THREAD_ID */
+    return 0;
+}
+
 static uint32_t u_GetMessageA(HleCtx *c)
 {
     if (!qlen) hle_stop("GetMessageA with an empty queue (would block)");
@@ -585,7 +597,7 @@ const HleDef hle_user32[] = {
     U(ClientToScreen, ""), U(DestroyWindow, ""), U(InvalidateRect, ""), U(GetDC, ""), U(ReleaseDC, ""),
     U(SetRect, ""), U(OffsetRect, ""), U(CharUpperA, "s"), U(GetKeyboardState, ""), U(SetTimer, ""),
     U(KillTimer, ""), U(PeekMessageA, ""), U(GetMessageA, ""), U(TranslateMessage, ""), U(DispatchMessageA, ""),
-    U(SendMessageA, ""), U(PostQuitMessage, ""), U(MessageBoxA, "xssx"), U(DialogBoxParamA, "xrxxx"),
+    U(SendMessageA, ""), U(PostThreadMessageA, ""), U(PostQuitMessage, ""), U(MessageBoxA, "xssx"), U(DialogBoxParamA, "xrxxx"),
     U(EndDialog, ""), U(GetDlgItem, ""), U(GetDlgCtrlID, ""), U(CheckDlgButton, ""), U(IsDlgButtonChecked, ""),
     U(CheckRadioButton, ""), U(SetDlgItemTextA, "xxs"), U(GetDlgItemTextA, ""), U(SetDlgItemInt, ""),
     U(GetDlgItemInt, ""), U(SendDlgItemMessageA, ""),

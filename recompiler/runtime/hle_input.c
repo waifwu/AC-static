@@ -1,15 +1,19 @@
 /* Controllers and input mapping (hle_input.h).
  *
- * What the game does (recompiler/PROGRESS-gamepads.md has the details and addresses):
- *   - At start-up it enumerates game controllers once (EnumDevices, callback 0x4184e0), up to
- *     16; joystick i drives player i (players 0..3; VS uses 0 and 1). It never enumerates
- *     again, so devices that appear later are invisible to it.
- *   - Each frame FUN_00438800 reads every joystick twice (direction, then buttons), each time
- *     Poll + GetDeviceState(DIJOYSTATE2). It reads lX and lY only (after setting their range to
- *     +-65535, thresholds near +-1/3), never the POV hat, and buttons 0..9 only.
- *   - Button b drives "slot" b; function f (A B C D A+D A+B A+B+C - - PAUSE) reads the slot that
- *     cfg.cfg assigns to it (0x9e2fd0 + 10p + f). Keyboard key f of a player also writes slot
- *     [f], so the keyboard always drives the same functions: its keys are fixed in the exe.
+ * What the game does (this exe; the addresses are in game.h or named here):
+ *   - At start-up it enumerates game controllers once (EnumDevices, callback 0x421a00), up to
+ *     16; joystick i drives player i. It never enumerates again, so devices that appear later
+ *     are invisible to it. For each one it sets the DIJOYSTATE2 format, enumerates the axes
+ *     (EnumObjects, callback 0x421990) to set every axis's range to +-32767 by object id, and
+ *     enumerates the POV hats (callback 0x4219f0) only to count them.
+ *   - Each frame 0x421b90 reads every joystick: Poll + GetDeviceState(DIJOYSTATE2). 0x421cc0
+ *     makes a direction of lX and lY (each cut in thirds) and, if the device has a hat, lets
+ *     the hat override it; 0x421c10 collects buttons 0..31, of which 0..9 are used.
+ *   - Button b drives "slot" b; function f reads the slot that cfg.cfg assigns to it
+ *     (GAME_PADCFG_SLOTS + 10p + f). Keyboard key f of a player also writes slot [f], so the
+ *     keyboard always drives the same functions: its keys are fixed in the exe (0x4b298c, ten
+ *     DirectInput codes per player for two players: down up left right and six buttons;
+ *     player 1 the arrow keys and N M , . J K, player 2 G T F H and Z X C V A S).
  *
  * So the port offers a fixed number of virtual joysticks (MBR_PADS) at start-up, and the host
  * attaches physical pads to them and detaches them as they come and go; a slot without a pad
@@ -451,14 +455,60 @@ uint32_t hle_input_EnumDevices(HleCtx *c)
     return 0;
 }
 
+/* The objects a virtual joystick has: the two axes the game reads. Their ids are what
+ * EnumObjects reports as dwType and what the game hands back to SetProperty (DIPH_BYID). */
+#define DIDFT_ABSAXIS 0x00000002u
+#define AXIS_ID(a) (DIDFT_ABSAXIS | (uint32_t)(a) << 8) /* DIDFT_MAKEINSTANCE */
+
 void hle_input_joy_property(int slot, uint32_t prop, uint32_t h)
 {
     if (slot < 0 || slot >= MAX_SLOTS || prop != 4 || !h) return; /* DIPROP_RANGE only */
-    if (rd32(h) < 24 || rd32(h + 12) != 1) return;                 /* DIPROPRANGE, DIPH_BYOFFSET */
-    uint32_t obj = rd32(h + 8);
-    if (obj > 8 || obj % 4) return;                                /* lX, lY, lZ */
-    range[slot][obj / 4].min = (int32_t)rd32(h + 16);
-    range[slot][obj / 4].max = (int32_t)rd32(h + 20);
+    if (rd32(h) < 24) return;                                      /* DIPROPRANGE */
+    uint32_t obj = rd32(h + 8), how = rd32(h + 12), axis;
+    if (how == 1 && obj <= 8 && obj % 4 == 0) axis = obj / 4;      /* DIPH_BYOFFSET: lX, lY, lZ */
+    else if (how == 2 && (obj & 0xffu) == DIDFT_ABSAXIS && (obj >> 8) < 3) axis = obj >> 8; /* DIPH_BYID */
+    else if (how == 0) {                                           /* DIPH_DEVICE: every axis */
+        for (int a = 0; a < 3; a++) { range[slot][a].min = (int32_t)rd32(h + 16); range[slot][a].max = (int32_t)rd32(h + 20); }
+        return;
+    } else {
+        hle_log("  joystick %d: DIPROP_RANGE for object %08x (how %u) is not one of its axes\n", slot, obj, how);
+        return;
+    }
+    range[slot][axis].min = (int32_t)rd32(h + 16);
+    range[slot][axis].max = (int32_t)rd32(h + 20);
+}
+
+/* IDirectInputDevice8A::EnumObjects on a virtual joystick: X and Y for a request that
+ * includes axes, nothing else (no hat: the host turns a d-pad or hat into the two axes, and
+ * with no hat counted the game does not look at the POV field at all). */
+uint32_t hle_input_joy_objects(int slot, uint32_t cb, uint32_t ref, uint32_t flags)
+{
+    static const struct { uint16_t d3; const char *name; } ax[2] = { { 0x02e0, "X Axis" }, { 0x02e1, "Y Axis" } };
+    int offered = 0;
+    if (cb && (flags == 0 || (flags & 3u))) { /* DIDFT_ALL, or DIDFT_RELAXIS | DIDFT_ABSAXIS */
+        uint32_t mark = guest_stack_mark();
+        uint32_t d = guest_stack_push_bytes(NULL, 316);
+        for (int a = 0; a < 2; a++) {
+            guest_memset(d, 0, 316);
+            wr32(d, 316);                              /* DIDEVICEOBJECTINSTANCEA */
+            wr32(d + 4, 0xa36d0000u | ax[a].d3);       /* guidType: GUID_XAxis, GUID_YAxis */
+            wr16(d + 8, 0xc9f3);
+            wr16(d + 10, 0x11cf);
+            static const uint8_t tail[8] = { 0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00 };
+            for (int k = 0; k < 8; k++) wr8(d + 12 + (uint32_t)k, tail[k]);
+            wr32(d + 20, 4u * (uint32_t)a);            /* dwOfs in DIJOYSTATE2 */
+            wr32(d + 24, AXIS_ID(a));                  /* dwType */
+            wr32(d + 28, 0x100);                       /* dwFlags: DIDOI_ASPECTPOSITION */
+            gput_str(d + 32, ax[a].name, 260);
+            uint32_t args[2] = { d, ref };
+            offered++;
+            if (guest_call(cb, 2, args) == 0) break;   /* DIENUM_STOP */
+        }
+        guest_stack_release(mark);
+    }
+    hle_log("  joystick %d EnumObjects(flags %x): %d objects offered; X range %d..%d, Y range %d..%d\n", slot, flags, offered,
+            range[slot][0].min, range[slot][0].max, range[slot][1].min, range[slot][1].max);
+    return 0;
 }
 
 void hle_input_joy_state(int slot, uint32_t out, uint32_t n)

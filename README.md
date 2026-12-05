@@ -19,18 +19,19 @@ No game file, generated code, screenshot or sound is ever committed (`.gitignore
 | `recompiler/mbrecomp/` | The lifter: x86 to C. `seeds.txt` beside it lists this exe's known entry points. |
 | `recompiler/runtime/` | The C runtime the lifted code runs on: memory, x87, the Windows calls, graphics, sound, input. |
 | `recompiler/runtime/game.h` | Every address and name that belongs to this particular exe. |
-| `recompiler/tests/` | Instruction-level tests of the lifter against real x86 under Wine. |
-| `recompiler/tools/` | Run and comparison scripts. `d3d_trace.py`, `frame_compare.py` and `refused_reach.py` are this project's; the rest is as copied from ReACT (see "Not adapted yet"). |
+| `recompiler/tests/` | Instruction-level tests of the lifter against real x86 under Wine. `tests/audio/` asks Wine's DirectSound three questions the sound layer had to answer; `tests/input/` holds the key scripts of the input checks. |
+| `recompiler/tools/` | Run and comparison scripts. `d3d_trace.py`, `frame_compare.py`, `refused_reach.py`, `sound_compare.py`, `sound_check.py`, `input_check.sh` and `movie_audio.py` are this project's; the rest is as copied from ReACT (see "Not adapted yet"). |
 | `web/` | The browser pages and file import, as copied from ReACT and not adapted. |
-| `port-work/` | The reference run of the real game under Wine: `run_reference.sh` (its header is the log of what works) and `tools/`, among them `mbacprobe`, which takes frame pictures of the real game. |
-| `docs/from-react/` | ReACT's plan and progress notes, kept because code comments cite them, and two of its source files kept as models (`hle_fast.c`, `hle_ddraw.c`). They describe ReACT. |
+| `port-work/` | The reference run of the real game under Wine: `run_reference.sh` (its header is the log of what works) and `tools/`, among them `mbacprobe`, which takes frame pictures of the real game, presses keys in it and records what it does with DirectSound. |
+| `docs/from-react/` | ReACT's plan and progress notes, kept because code comments cite them, and some of its source files kept as models (`hle_fast.c`, `hle_ddraw.c`, its MP3 test and its sound check). They describe ReACT. |
 
 ## Where it stands (2026-12-04)
 
 - **Reference run:** `MBAC_DIR=MBACPC_EN port-work/run_reference.sh` runs the real game at 60 fps under the Game Porting Toolkit's Wine, silent and without the opening movie.
 - **Lifter:** `make gen` lifts 2,312 functions covering 93.90 % of the code bytes. 9,988 instructions are refused and become traps that stop the run; `make refused` shows that none of them can be reached on the CPU the runtime reports (see "Refused instructions").
 - **Lifter tests:** `make -C tests` passes (11,893 snippets). Its coverage check against the exe's instruction inventory is skipped: the test scripts still look for ReACT's `mbr.exe`.
-- **Native build:** `make build` links `out/mbac_native`. Run headless, it goes through the start-up, the warning screen, the logo, the title and its menu, and the demonstration matches and ranking screen the game shows when left alone, and round again: 24,000 frames without a stop. Pictures come from the game's Direct3D 9 calls, drawn with OpenGL (see "Graphics"), and of the 321 frames of the real game compared, 311 are the same in every pixel, 7 differ by one colour level in a few pixels, and the other three are accounted for (see "Against the real game's pictures"). In a window, without sound and controllers, it runs in real time and plays the opening movie. Sound and input are not done. Of the 160 imports, 145 have an implementation and 15 do not; none of the 15 is reached.
+- **Native build:** `make build` links `out/mbac_native`. Run headless, it goes through the start-up, the warning screen, the logo, the title and its menu, and the demonstration matches and ranking screen the game shows when left alone, and round again: 24,000 frames without a stop. Pictures come from the game's Direct3D 9 calls, drawn with OpenGL (see "Graphics"), and of the 321 frames of the real game compared, 311 are the same in every pixel, 7 differ by one colour level in a few pixels, and the other three are accounted for (see "Against the real game's pictures"). Of the 160 imports, 146 have an implementation and 14 do not; none of the 14 is reached.
+- **Sound, keys, controllers and the opening movie work** (see "Sound, input and the opening movie"). With sound on, the 24,000 frames run without a stop. Everything the game does with DirectSound in a demonstration match and on the way from the title into an arcade match is the same as the real game's, call for call and byte for byte. Keys and virtual controllers steer the menus and a two-player match, and give the same frames as each other. The movie's sound and pictures are those ffmpeg decodes from the file. The whole of it together runs in real time with the window hidden. Nobody has listened to it yet: no run has sent sound to the Mac's speakers, and none has had a physical controller.
 
 ```bash
 cd recompiler
@@ -51,7 +52,7 @@ MBR_HEADLESS=1 MBR_EPOCH=1165190400 MBR_GAME_DIR=../port-work/prefix/drive_c/Gam
   MBR_OUT=out/run/frames MBR_DUMP_AT=600,2900 MBR_EXIT_AT=3000 out/mbac_native
 ```
 
-`MBR_EPOCH` pins the date. The game seeds its random numbers from it, and with it two runs are the same frame for frame (checked over 9,000 frames by hashing the game's data each frame). Without `MBR_HEADLESS` a window opens, sound is on, the game is offered controllers, and the run is paced in real time. Such a run stops before its first frame at a sound call, and without sound at a controller call (both under "Not adapted yet"). With `MBR_SOUND=0 MBR_PADS=0` it runs (tried with `MBR_HOST_FULLSCREEN=0` as well, which keeps the window a window): 4,200 frames, through the opening movie to the title. `MBR_CANVAS_AT=frames` writes what the window is handed on those frames, at the window's own size (`canvas_NNNNNN.png` in the `MBR_OUT` folder): for the four game frames tried it is the back buffer with every pixel doubled, and for the two during the movie it is the movie's picture.
+`MBR_EPOCH` pins the date. The game seeds its random numbers from it, and with it two runs are the same frame for frame (checked over 9,000 frames by hashing the game's data each frame). Without `MBR_HEADLESS` a window opens, sound plays, the game is offered two controllers, and the run is paced in real time. That exact run has not been made since sound and input work. What has: the same run with the window hidden and the sound mixed but not sent to a device (`MBR_HEADLESS=1 MBR_PACE=1 MBR_SOUND=1 MBR_SOUND_OUT=0 MBR_PADS=2 MBR_MOVIE=play`), through the movie and the menus into a two-player match; and, before sound and input worked, a run in a window with `MBR_SOUND=0 MBR_PADS=0` (tried with `MBR_HOST_FULLSCREEN=0` as well, which keeps the window a window): 4,200 frames, through the opening movie to the title. `MBR_CANVAS_AT=frames` writes what the window is handed on those frames, at the window's own size (`canvas_NNNNNN.png` in the `MBR_OUT` folder): for the four game frames tried it is the back buffer with every pixel doubled, and for the two during the movie it is the movie's picture.
 
 The port only reads the game folder. What the game writes goes to `recompiler/out/run/overlay/`: so far `app.cfg`, `cfg.cfg` and `_Ranking.dat`. The game folder's own copies kept their earlier modification times through all of these runs. A later run reads the overlay's copies, so a test that wants a known state deletes the overlay folder first.
 
@@ -105,7 +106,7 @@ In order, with the game's own code doing each step:
 2. The registration check (see "Registration").
 3. One wait in the frame limiter, 0x44bc40.
 4. DirectInput 8, then the archives (`10.p`, `00.p` to `06.p`).
-5. DirectSound 8 and a DirectShow graph. These are ReACT's sound layer; nothing is played yet.
+5. DirectSound 8, and a DirectShow graph that is created and released again (the movie gets its own later).
 6. `Direct3DCreate9`, then the adapter's identifier, display modes, formats and capabilities.
 7. The Startup Menu, dialog 101. The game fills its information box from DxDiag and Direct3D, and the runtime confirms it with OK.
 8. `IDirect3D9::CreateDevice`, and from there the main loop.
@@ -121,11 +122,11 @@ What the runtime gained for this:
 - **The registry:** `RegOpenKeyA` reports the key as missing. D3DX has not asked yet.
 - **The Startup Menu driver** (`runtime/hle_launcher.c`) knows this exe's controls. `MBR_LAUNCHER` and `MBR_LAUNCHER_DETAIL` click controls by number in dialogs 101 and 106, and `MBR_GAME_SPEED` types a frame rate into the detail dialog's field 1058. The game's own OK handler clamps it to 30 to 180 and stores it, which a run shows (10 becomes 30.00, 500 becomes 180.00, 59.94 stays). The limiter's frame time is worked out from it once, by 0x44c860; whether a rate typed in applies to the same run has not been seen, because the run stops first.
 
-The 15 imports without an implementation, none reached so far: `CreateDirectoryA`, `RemoveDirectoryA`, `MoveFileA`, `WritePrivateProfileStringA`, `WinExec`, `PostThreadMessageA`, `GetLocaleInfoA`, `IsBadReadPtr`, `IsBadWritePtr`, `IsBadCodePtr`, `VirtualQuery`, `VirtualProtect`, `RaiseException`, `RtlUnwind`, `UnhandledExceptionFilter`. The run log names them at its top.
+The 14 imports without an implementation, none reached so far: `CreateDirectoryA`, `RemoveDirectoryA`, `MoveFileA`, `WritePrivateProfileStringA`, `WinExec`, `GetLocaleInfoA`, `IsBadReadPtr`, `IsBadWritePtr`, `IsBadCodePtr`, `VirtualQuery`, `VirtualProtect`, `RaiseException`, `RtlUnwind`, `UnhandledExceptionFilter`. The run log names them at its top.
 
 Not verified:
 
-- The game creates one thread (its loader, 0x41e740), which runs and ends. Two threads wanting the same lock at once has still not been seen.
+- The game's threads seen so far are its loaders (0x41e740 and 0x41e510), which run and end, and the music stream's (0x421530), which waits for the sound layer's events and refills the stream. Its volume-fade thread (0x420710) has not been created in any run. Two threads wanting the same lock at once has still not been seen.
 - Nothing here was compared with a call trace of the real game's start-up.
 - Answers copied from ReACT and not looked at again for this exe (code page 1252, the `App Paths` registry key and others) may be wrong where this exe asks differently.
 - The functions discovery added have no instruction-coverage check, like the rest.
@@ -156,7 +157,7 @@ Not implemented, and what reaches it:
 
 - **Drawing into a texture** (`CreateTexture` with usage 1, `SetRenderTarget` to a texture). The main loop has two such paths. One starts when F12 is pressed (0x441367), for a full-screen effect that was not looked at further; pressing F12 stops the run by name. The other needs a texture at 0x93320c, and no code was found that sets it.
 - **`Reset`**, which the game calls when the device is lost, and the device's own `Release` at exit, which has not run.
-- **The opening movie's picture.** The movie's time passes (35 s: frames 900 to 3,000 of a headless run) and the game goes on. The game does not call `Present` meanwhile, and a headless run shows nothing for it. The movie code that came with the copy shows its own picture in a paced run: in a window it played for its 35 s (1,048 pictures), and two of them were looked at. It has been compared with nothing, since the Wine here cannot play it.
+- **The opening movie in Direct3D.** The game does not call `Present` while its movie plays (35 s: frames 900 to 3,000 of a headless run), so the movie is not this layer's business: the movie layer puts its own picture in the window (see "Sound, input and the opening movie").
 
 `Present` shows the back buffer without waiting for the display (`runtime/host_sdl.c` sets the swap interval to 0); the wait for a frame is the frame hook's.
 
@@ -187,7 +188,71 @@ What was compared: 321 frames of the real game, every frame from 895 to 1,010 an
 
 Because of those three frames the command above ends in `RESULT: DIFFERENCES`; what to look for is that the list stays these three.
 
-What this does not cover: the second demonstration match and the ranking screen; everything that needs input (the menus, character select, a played match); the 16-bit and full-screen modes; the movie. And the reference is the real game under Wine, whose Direct3D ends in OpenGL on the same graphics chip as the port's, so "the same pixels" says the two agree, not what a Windows machine's Direct3D would draw.
+What this does not cover: the second demonstration match and the ranking screen; the 16-bit and full-screen modes; a played match beyond its first seconds. The menus, character select and the start of an arcade match were compared later, with keys (see "Input"), and the movie with ffmpeg (see "The opening movie"). And the reference is the real game under Wine, whose Direct3D ends in OpenGL on the same graphics chip as the port's, so "the same pixels" says the two agree, not what a Windows machine's Direct3D would draw.
+
+## Sound, input and the opening movie
+
+### Sound
+
+The game uses little of DirectSound 8, and `mbacprobe` recorded all of it on the real game: one device at the normal cooperative level; a primary buffer that it only asks to set and report a format; one buffer per sound effect and voice (16-bit mono at 44,100, 22,050 or 11,025 Hz), filled once with `Lock` and `Unlock` and played with `SetCurrentPosition(0)`, `SetVolume`, `SetPan(0)` and `Play`; and one looping stereo buffer for music (48,000 or 22,050 Hz), refilled by a thread that waits for three position notifications. The sound files are Ogg Vorbis, and the decoder is part of the exe, so it runs as lifted code.
+
+`runtime/hle_dsound.c` is ReACT's layer with what this game needed added: `GetFormat`, `SetPan` (0 only: the game never passes anything else, and another value stops the run by name), and `PostThreadMessageA` in `hle_user32.c` for the music stream's shutdown. One thing had to change: a `Stop` now signals a buffer's stop notification only if the buffer was playing. The game stops its music buffer twice before it first plays it, and its refill thread ends on that notification, so the stream was never refilled after its first three seconds.
+
+How it was checked:
+
+- **Against the real game, call for call** (`tools/sound_compare.py`). With `MBACPROBE_SOUND=1` the probe answers the real game's `DirectSoundCreate8` with a recorder: it plays nothing, keeps what the game writes and logs every call. The port logs the same (`MBR_SOUND_LOG=1`). Over a demonstration match (9,000 frames of the real game) the two logs agree in all 364 buffers, all 371 writes by the checksum of their bytes (so the lifted Vorbis decoder and the stream's refills produce the real game's samples), 539 plays, 120 stops, 113 rewinds, 419 ends, 267 releases and 30 notifications, and the 1,490 timed events stay exactly 1,125 frames apart, which is how much longer the real game takes to load the match's voices. The pictures of that run are the same as the real game's too, 26 of 26 compared.
+- **The mixer** (`tools/sound_check.py`). The game asks for an effect by setting a byte in a table during a frame; every such request for a loaded effect is played in the same frame, from the frame's first sample (554 requests in that match). The script then makes the whole output again from the log and the written bytes with its own copy of the arithmetic, and it is the port's capture sample for sample, for all five formats the runs used. That checks the mixer against its log. It does not check it against DirectSound.
+- **DirectSound's own answers** (`tests/audio/check_dsound.sh`). A small program asks Wine 11's DirectSound, silently: at the normal cooperative level `SetFormat` on the primary buffer is refused and `GetFormat` reports 22,050 Hz stereo 8-bit, and a `Stop` signals the stop notification only when the buffer was playing. The port answers the same. The game ignores both format results.
+- **Twice the same.** Two headless runs with the same date give the same sound log, the same capture and the same frames (7,880 frames, two builds).
+- **In real time.** With the window hidden and the sound mixed but not played (the command under "Where it stands"), 5,860 frames: the music stream was refilled in time throughout (never less than 1.95 s of unplayed music left), effects started at most 5.7 ms into their frame, and the capture is again the re-made mix sample for sample.
+
+```bash
+cd port-work          # the real game with the recorder: its window is on screen for three minutes, silent
+MBACPROBE_SOUND=1 MBACPROBE_EPOCH=1165190500 MBACPROBE_KEYS=903:0x31:6 MBACPROBE_EXIT_AT=9000 \
+  MBACPROBE_DUMP_EVERY=300 tools/probe_run.sh runs/snd1 260
+cd ../recompiler      # then a headless port run as under "Where it stands", with:
+#   MBR_EPOCH=1165190500 MBR_MOVIE=end MBR_SOUND=1 MBR_SOUND_LOG=1 MBR_OUT=out/run/snd MBR_EXIT_AT=7880
+#   MBR_SOUND_CAPTURE=out/run/snd/capture.wav MBR_SOUND_WRITES=out/run/snd/writes.raw
+python3 tools/sound_compare.py ../port-work/runs/snd1 out/run/snd
+.venv/bin/python tools/sound_check.py out/run/snd      # --paced for a run with MBR_PACE=1
+tests/audio/check_dsound.sh
+```
+
+Not verified, in order of weight:
+
+- **Nobody has heard it.** No run has opened the Mac's sound device, so that path (`MBR_SOUND_OUT`, on by default in a window) is untested here, and so is whether it sounds right.
+- **Loudness.** The game plays up to eleven effects at once at full volume, and the port adds them and clips: in the demonstration match the sum peaks at 3.4 times full scale and 1.9 % of the output frames clip. What Windows' DirectSound does with such a sum (clip, or leave headroom) was not found out, so the port may be louder and more distorted in a busy fight than the game was.
+- The recorder decides when a buffer ends and when a notification fires by the port's own rule, so those two agreeing shows the two games ask for the same things at the same pace, not that DirectSound's timing is matched. The oracle is Wine's DirectSound, not Windows'. The recorder itself accepts `SetFormat` and reports that format back, unlike DirectSound.
+- A sound run that needs keys beyond the menus (a played match) has no real-game recording to compare with.
+
+### Input
+
+The keys are fixed in the exe: player 1 the arrow keys and N M , . J K, player 2 G T F H and Z X C V A S. N confirms in the menus. For controllers the game enumerates joysticks once at start-up, sets each axis's range by object id and reads `DIJOYSTATE2` every frame; a direction comes from the X and Y axes cut in thirds. The port offers two virtual joysticks (`MBR_PADS`) with X and Y axes and no hat, and the host maps a physical controller's d-pad and buttons onto them. What was missing was `IDirectInputDevice8A::EnumObjects` and setting a range by object id.
+
+How it was checked:
+
+- **Keys against the real game.** The same keys in both (the probe can press keys): from the title through the menu, character and colour select and the story text into an arcade match. The port's script is `tests/input/menu_arcade.txt` (`MBR_INPUT`); the real game got each key two frames later, which is how far behind the port it runs from frame 918 on (`MBACPROBE_KEYS=903:0x31:6,1302:0x31:6,1502:0x31:6,1702:0x31:6,1902:0xD0:6,2002:0x31:6,2202:0x31:6,2402:0x31:6`, with the recorder on, 3,300 frames). The DirectSound calls are the same throughout (`sound_compare.py` passes, the two sides one or two frames apart). Of 51 pictures compared, 40 are the same (5 of them within two colour levels) and 11 are not: three on character select, where only the small animated preview figure is at another step of its animation, and eight during the versus and loading screens, where the real game stalled for up to 0.4 s and the two sides were at different points of the sequence. Neither was traced further. From the start of the match on, every compared frame is the same again.
+- **Controllers against keys** (`tools/input_check.sh`, three minutes, headless and silent). A two-player match (VERSUS, VS PLAYER; `tests/input/versus_keys.txt`) driven once by keys and once by two scripted controllers, the menus included, each player with all four directions, two diagonals and all six buttons: the same pictures (243 of 243, every fifth frame of the match) and the same sound log. A run with keys and two idle controllers attached is the same as well. Then the script is run 26 more times, each time without one of the match's inputs, and every one of them changes the pictures within five frames of where the input was, so none of the inputs compared is one that does nothing. Button `n` of a controller does what the `n`th of the six keys does.
+
+Not verified: a physical controller (the host side, SDL's, came with the copy and was not run here); the real game with a joystick (the probe has none to offer); analogue sticks; the game's own button configuration screen, and `MBR_CONTROLS`, which stays off until two addresses of this exe are found (`GAME_PADCFG_MENU` and `GAME_PADCFG_MACROS` in `game.h`).
+
+### The opening movie
+
+`MBAC_OP.mpg` is MPEG-1 video (640×480, 30 pictures a second) with MPEG audio (44,100 Hz stereo), 35.0 s long. The game plays it through DirectShow (`RenderFile` and `Run`, then it waits for the end). `runtime/hle_dshow.c` answers that with a decoder of its own (pl_mpeg), shows the pictures in the window in place of the game's back buffer, and adds the sound to the mixer. `MBR_MOVIE=end` ends the movie the moment it starts, which is what an unattended run compared with the real game uses.
+
+There is no reference run: neither Wine here plays the movie in the game. So it was compared with ffmpeg's decode of the same file:
+
+- **Sound:** over the 35.00 s the capture differs from ffmpeg's samples by 3.9 rms (the signal's rms is 5,222; largest difference 43 of 32,767), two decoders rounding differently. It starts on the sample of the frame where the game calls `Run`.
+- **Pictures:** at 5, 10, 20, 30 and 34 s the port shows the picture ffmpeg has at that time (mean difference at most 1.03 levels; the neighbouring pictures are further away). `MBR_MOVIE_DUMP=5,10,20,30,34` writes them.
+- **In real time** (the hidden-window run above): 1,047 of the 1,050 pictures were shown, the largest delay of a picture 35 ms, the sound never ran out, and the game went on to the title at 35.01 s.
+
+```bash
+ffmpeg -i MBAC_OP.mpg -f s16le -ac 2 -ar 44100 out/run/mov/ffmpeg_audio.raw
+# a headless port run with MBR_MOVIE=play MBR_MOVIE_DECODE=1 MBR_SOUND=1 MBR_SOUND_CAPTURE=out/run/mov/capture.wav MBR_EXIT_AT=3300
+.venv/bin/python tools/movie_audio.py out/run/mov/capture.wav out/run/mov/ffmpeg_audio.raw
+```
+
+Not verified: what the real game shows around the movie (its first and last frames, a key pressed to skip it), and the movie in a visible window since phase 5.
 
 ## The frame hook
 
@@ -200,7 +265,7 @@ The limiter is not replaced. The runtime uses two points of it (`runtime/hle_fra
 
 Checks:
 
-- **The hook changes nothing the game computes.** `MBR_HOST_WAIT=0` leaves the wait to the game's own sleep and spin. With the movie ended at once (`MBR_MOVIE=end`), 5,000 frames give the same frame dumps either way, and the hashes of the game's data differ only in the three pieces that hold its timers. The movie was left out because the two ways part there: with it playing, the movie lasts a different number of frames (of 4,200 frames, 2,098 are presented with the host's wait and 1,015 without), and the dumps differ from then on. The cause was not traced; it belongs with the movie work.
+- **The hook changes nothing the game computes.** `MBR_HOST_WAIT=0` leaves the wait to the game's own sleep and spin. With the movie ended at once (`MBR_MOVIE=end`), 5,000 frames give the same frame dumps either way, and the hashes of the game's data differ only in the three pieces that hold its timers. The movie was left out because the two ways part there: with the game's own wait the movie lasts 3,183 frames instead of 2,100. The cause is the headless clock, not the movie. The movie follows the sound clock, which is the virtual clock without the microsecond it creeps at every reading (`hle_sound_clock` and `hle_clock_frame` in `runtime/hle_thread.c`). With the host's wait a frame's time passes in one step and no creep is left over. With the game's own wait the limiter reads the clock until the frame's time is up, and that part of the time is creep: the sound clock advanced 11.0 ms a frame instead of 16.7. So in that one diagnostic setting all sound runs a third slow against the frames. How the 16.7 ms divide between the limiter's sleeps and its clock readings was not counted.
 - **Real time.** Paced without a window and without sound, 1,200 frames ran at 59.7 per second, and the game's title bar read "60 fps". The wait first followed a schedule of its own, which left the limiter spinning for the difference every frame (about 38,000 clock reads a frame); aiming at the limiter's deadline brought that down to a few.
 
 Not checked: the browser's variant of the wait and of showing the frame, which has not been compiled here; and the case of the game's "Increase CPU priority level" option, where the limiter does not sleep and the host waits at its entry instead.
@@ -226,13 +291,11 @@ On a mismatch the game calls `WinExec`, which has no implementation, so the run 
 
 ## Not adapted yet
 
-- Sound. In a run with sound on (any run with a window), the game stops at `IDirectSoundBuffer8::GetFormat`, which has no implementation. `MBR_SOUND=0` turns sound off.
-- Input from the keyboard or a controller has not been tried. With a window the game is offered two controllers and stops at `IDirectInputDevice8A::EnumObjects`, which has no implementation; `MBR_PADS=0` offers none.
 - Environment variables and symbols still carry ReACT's `MBR_` prefix.
 - `runtime/hle_file_web.c`, the browser's file layer, and where the browser build gets a user and computer name.
 - `tests/run_tests.py` and `tests/lib/harness.py` look for `mbr.exe` for the coverage check, and `tools/inventory.py` labels ReACT's `_ftol` address.
 - The wasm targets have not been built here, so the browser-only code paths (one of them edited, in `hle_input.c`) have never been compiled in this project.
-- `recompiler/tools/` (`web_check.sh`, `pad_check.sh`, `pad_training.py`, `compare_trace.py`, `sound_check.py`, `inventory.py`) and the Makefile's `title`, `compare` and `wasm` targets refer to ReACT's addresses, recordings or screenshots. None of them was run here.
+- `recompiler/tools/` (`web_check.sh`, `pad_check.sh`, `pad_script.py`, `pad_timeline.py`, `pad_training.py`, `compare_trace.py`, `frame_stats.py`, `inventory.py`) and the Makefile's `title`, `compare` and `wasm` targets refer to ReACT's addresses, recordings or screenshots. None of them was run here.
 - `web/` is ReACT's site as it was.
 
 ## Open questions
@@ -241,4 +304,7 @@ On a mismatch the game calls `WinExec`, which has no implementation, so the run 
 - **F12's effect.** What the game draws into a texture after F12 (see "Graphics"), and whether the port needs it.
 - **Registration in the browser.** Which user and computer name the browser build reports, and what it does for someone whose `comap.dat` was written on another machine, are not decided.
 - **Dialog 106's hidden number.** The detail dialog's code sets and reads an integer in control 1057, which the dialog does not have, and stores it at 0x93764c. What it does is not traced.
-- **Direct3D 9 use in a real match.** The reference trace ends at the title screen and the picture comparison at the first demonstration match. The demonstration matches run here without reaching anything unimplemented, but a played match, the other modes and the options screens have not been run, on either side.
+- **Direct3D 9 use in a real match.** The reference trace ends at the title screen. Since then the menus, character select, the start of an arcade match and a short two-player match have run without reaching anything unimplemented, the first three also compared with the real game. A whole played match, the other modes and the options screens have not been run, on either side.
+- **How loud a busy fight should be.** See "Sound": the port clips where the sum of the effects goes over full scale, and what the real DirectSound did is not known.
+- **The pace in real time.** In the hidden-window run the frames averaged 16.84 ms during the movie and 16.89 ms afterwards (59.4 and 59.2 a second), with seven frames longer than 40 ms in 97 s, the longest 146 ms. Whether a visible window does better or worse, and where the long frames come from, has not been looked at.
+- **The two picture differences with keys** (the preview figure on character select, the versus and loading screens): see "Input".

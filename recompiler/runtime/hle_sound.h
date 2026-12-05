@@ -1,5 +1,5 @@
 /* DirectSound 8 HLE and its mixer (hle_dsound.c), and the hooks the scheduler, the frame
- * limiter and KERNEL32 need from it. See PROGRESS-audio.md for the design.
+ * limiter and KERNEL32 need from it. (The design is ReACT's: docs/from-react/PROGRESS-audio.md.)
  *
  * Two cursors. Everything the game can observe (play cursors, GetStatus, notification
  * events, the stop event) follows the *sound clock* (hle_sound_clock in hle_thread.c): real
@@ -28,6 +28,7 @@ void snd_shutdown(void);       /* finish the capture file */
  * It must be a pure function of t (it is called again for the speculative mix). */
 typedef void (*SndExtraSource)(int32_t *acc, double t, int n);
 void snd_set_extra_source(SndExtraSource fn);
+void snd_log_extra(int on); /* a line in the sound log when the source starts and stops adding sound */
 
 /* KERNEL32 side (hle_kernel32.c) */
 void hle_event_set(uint32_t handle);           /* signal an event (DirectSound notifications) */

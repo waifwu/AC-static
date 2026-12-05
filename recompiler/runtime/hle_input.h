@@ -11,6 +11,7 @@ int hle_input_joy_of_guid(uint32_t guid);
 /* IDirectInputDevice8::GetDeviceState and SetProperty for virtual joystick `slot`. */
 void hle_input_joy_state(int slot, uint32_t out, uint32_t n);
 void hle_input_joy_property(int slot, uint32_t prop, uint32_t header);
+uint32_t hle_input_joy_objects(int slot, uint32_t callback, uint32_t ref, uint32_t flags); /* EnumObjects */
 
 /* Once per frame, at the frame boundary (hle_frame.c): read the host's pads, apply the
  * mapping, merge the scripted controllers, and latch what GetDeviceState returns until the

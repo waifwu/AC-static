@@ -1,0 +1,9 @@
+# Title to an arcade match with player 1's keys: N at the title, the menu (ARCADE), character,
+# colour, then the story text. A headless run with MBR_MOVIE=end; frame numbers are that run's.
+1300 press N 6
+1500 press N 6
+1700 press N 6
+1900 press DOWN 6
+2000 press N 6
+2200 press N 6
+2400 press N 6

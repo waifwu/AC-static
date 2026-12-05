@@ -20,7 +20,9 @@
  *   - can hold keys down on chosen frames, in the game's DirectInput keyboard, on top of the
  *     real keyboard (under this Wine the opening movie cannot play, and the game then waits
  *     in its movie state, drawing nothing, until a key is pressed);
- *   - can give the game a fixed date and time (see MBACPROBE_EPOCH).
+ *   - can give the game a fixed date and time (see MBACPROBE_EPOCH);
+ *   - can stand in for DirectSound and record what the game does with it (MBACPROBE_SOUND,
+ *     mbacprobe_sound.c).
  *
  * Settings, from environment variables (Wine passes the Unix environment):
  *   MBACPROBE_OUT         output folder, a Windows path (default: .\probe_out)
@@ -30,6 +32,7 @@
  *   MBACPROBE_EXIT_AT     quit after this frame (default 0 = never)
  *   MBACPROBE_KEYS        comma-separated FRAME:DIK[:FRAMES]: key DIK (a DirectInput scan code,
  *                         0x31 = N) is down from frame FRAME for FRAMES frames (default 6)
+ *   MBACPROBE_SOUND       1: the sound recorder (sound.log in the output folder)
  *   MBACPROBE_EPOCH       seconds since 1970 (UTC): GetSystemTimeAsFileTime and GetLocalTime,
  *                         as the game imports them, answer this moment plus 1/60 s for each
  *                         frame counted so far. That is the date a headless port run with the
@@ -46,22 +49,25 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mbacprobe.h"
 
 #define ADDR_LIMITER     0x0044bc40u
 #define ADDR_DEVICE_PTR  0x0068a298u   /* IDirect3DDevice9*, as the game's wrappers read it (0x40df40) */
 #define SITE_DRAWN       0x0044d0b8u   /* the main loop's call after it rendered a frame */
 static const uint32_t limiter_call_sites[3] = { 0x0044ca1au, SITE_DRAWN, 0x0044d0ccu };
 
-static char out_dir[MAX_PATH] = ".\\probe_out";
+char probe_out_dir[MAX_PATH] = ".\\probe_out";
+#define out_dir probe_out_dir
 static FILE *log_main, *log_frames;
 static DWORD t0;
 static unsigned cfg_exit_at, cfg_dump_every, cfg_dump_from, cfg_dump_to = 0xffffffffu;
 static unsigned dump_at[256];
 static int dump_at_n;
 static uint64_t cfg_epoch;
-static int have_epoch;
+static int have_epoch, cfg_sound;
 
-static void logf_main(const char *fmt, ...)
+#define logf_main probe_log
+void probe_log(const char *fmt, ...)
 {
     if (!log_main) return;
     va_list ap;
@@ -79,7 +85,8 @@ static void logf_main(const char *fmt, ...)
  * keyboard device it returns gets IDirectInputDevice8A::GetDeviceState (slot 9) replaced: the
  * real state with the scripted keys added. If the real call fails because the window is not
  * focused, the scripted keys are still delivered. */
-static unsigned frame_no;
+unsigned probe_frame_no;
+#define frame_no probe_frame_no
 static struct { unsigned from, n; uint8_t dik; } keys[64];
 static int keys_n;
 static void **di8_vtbl_copy, **kbd_vtbl_copy;
@@ -227,6 +234,7 @@ void __cdecl pre_frame(uint32_t ret)
     frame_no++;
     n_drawn += drawn;
     if (frame_no == 1) logf_main("first frame reached the limiter");
+    if (cfg_sound) probe_sound_frame();
     if (log_frames) {
         uint16_t cw;
         __asm__ volatile("fnstcw %0" : "=m"(cw));
@@ -239,6 +247,7 @@ void __cdecl pre_frame(uint32_t ret)
     if (cfg_exit_at && frame_no == cfg_exit_at) {
         logf_main("frame %u: MBACPROBE_EXIT_AT reached, exiting (%u frames drawn)", frame_no, n_drawn);
         if (log_frames) fflush(log_frames);
+        if (cfg_sound) probe_sound_done();
         ExitProcess(0);
     }
 }
@@ -327,6 +336,28 @@ static int hook_iat(const char *dll, const char *func, void *hook)
     return 0;
 }
 
+int probe_hook_iat_ordinal(const char *dll, unsigned ordinal, void *hook)
+{
+    uint8_t *base = (uint8_t *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return 0;
+    for (IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress); imp->Name; imp++) {
+        if (_stricmp((const char *)(base + imp->Name), dll) != 0 || !imp->OriginalFirstThunk) continue;
+        IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA *)(base + imp->OriginalFirstThunk);
+        IMAGE_THUNK_DATA *slots = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; names->u1.AddressOfData; names++, slots++) {
+            if (!(names->u1.Ordinal & IMAGE_ORDINAL_FLAG) || (names->u1.Ordinal & 0xffff) != ordinal) continue;
+            DWORD old;
+            VirtualProtect(&slots->u1.Function, sizeof(void *), PAGE_READWRITE, &old);
+            slots->u1.Function = (uintptr_t)hook;
+            VirtualProtect(&slots->u1.Function, sizeof(void *), old, &old);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* ---- settings ---- */
 static unsigned env_u(const char *name, unsigned dflt)
 {
@@ -342,6 +373,7 @@ static void load_settings(void)
     if (n == 0 || n >= sizeof out_dir) strcpy(out_dir, ".\\probe_out");
     CreateDirectoryA(out_dir, NULL);
     cfg_exit_at = env_u("MBACPROBE_EXIT_AT", 0);
+    cfg_sound = env_u("MBACPROBE_SOUND", 0) != 0;
     cfg_dump_every = env_u("MBACPROBE_DUMP_EVERY", 0);
     cfg_dump_from = env_u("MBACPROBE_DUMP_FROM", 0);
     cfg_dump_to = env_u("MBACPROBE_DUMP_TO", 0xffffffffu);
@@ -377,6 +409,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         logf_main("mbacprobe loaded: dump_every=%u (%u..%u) dump_at=%d frames exit_at=%u epoch=%llu keys=%d", cfg_dump_every, cfg_dump_from,
                   cfg_dump_to, dump_at_n, cfg_exit_at, (unsigned long long)cfg_epoch, keys_n);
         patch_limiter_calls();
+        if (cfg_sound) probe_sound_init();
         if (have_epoch) {
             static const struct { const char *name; void *hook; } t[] = {
                 { "GetSystemTimeAsFileTime", (void *)hook_GetSystemTimeAsFileTime },
@@ -388,6 +421,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         logf_main("process detach after %u frames (%u drawn)", frame_no, n_drawn);
+        if (cfg_sound) probe_sound_done();
         if (log_frames) fclose(log_frames);
         if (log_main) fclose(log_main);
     }

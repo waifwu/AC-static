@@ -52,7 +52,13 @@
 #define GAME_CFG_FLAGS        0x007b8524u   /* bit 0 check box 1053 (the limiter skips its Sleep),
                                                bit 1 check box 1054, bit 2 check box 1055 */
 #define GAME_CFG_EVASION      0u   /* app.cfg "Problem evasion check" as loaded (ReACT: 0xa47170) */
-#define GAME_PADCFG_SLOTS     0u   /* 10 button bytes per player (ReACT: 0x9e2fd0) */
+#define GAME_PADCFG_SLOTS     0x00936850u   /* 10 bytes per player: the slot (joystick button) of each function,
+                                               as 0x43d90b reads them for the keyboard's six buttons */
 #define GAME_PADCFG_MENU      0u   /* 2 menu-button bytes per player (ReACT: 0x9e2ff8) */
 #define GAME_PADCFG_MACROS    0u   /* 1 byte per player, low 3 bits (ReACT: 0xa46174) */
-#define GAME_SOUND_REQ_TABLE  0u   /* one request byte per effect id (ReACT: 0xa4cd64) */
+#define GAME_SOUND_REQ_TABLE  0x0093e5a8u   /* one request byte per effect id, 1,500 of them: 0x45c730 sets one
+                                               during a frame's logic, 0x45c750 plays and clears them all
+                                               right after the frame limiter returns (0x44d0e5) */
+#define GAME_SOUND_OBJ_TABLE  0x0093ce20u   /* the effect's sound object, a pointer per id (0: not loaded). The
+                                               object: +4 array of IDirectSoundBuffer8 pointers, +0xc their
+                                               count (1 everywhere seen), +0x10 pan, +0x14 volume */

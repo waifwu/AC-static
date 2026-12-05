@@ -1,0 +1,11 @@
+DirectSoundCreate8 00000000
+SetCooperativeLevel(DSSCL_NORMAL) 00000000
+primary CreateSoundBuffer 00000000
+primary SetFormat(44100 Hz, 2 ch, 16 bit) 88780046
+primary GetFormat 00000000: 18 bytes, tag 1, 2 ch, 22050 Hz, 8 bit
+stream CreateSoundBuffer(flags 181e8) 00000000
+SetNotificationPositions 00000000
+Stop of a buffer that never played 00000000: stop event not signalled
+Play(looping) 00000000: stop event not signalled
+Stop of the playing buffer 00000000: stop event signalled
+Stop again 00000000: stop event not signalled

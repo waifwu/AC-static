@@ -1,18 +1,22 @@
-/* DirectSound 8 HLE and mixer (BROWSER_PORT_PLAN.md §2.3, §4.3; record in PROGRESS-audio.md).
+/* DirectSound 8 stand-in and mixer.
  *
- * What the game uses (inventory in PROGRESS-audio.md): DirectSoundCreate8 (DSOUND ordinal
- * 11); on the device CreateSoundBuffer and SetCooperativeLevel; one primary buffer
- * (SetFormat 44,100 Hz stereo 16-bit, Play looping); secondary buffers with GetStatus, Lock,
- * Play, SetCurrentPosition, SetVolume, Stop, Unlock and QueryInterface for
- * IDirectSoundNotify; on the notify object SetNotificationPositions. No 3D, no duplicates,
- * no pan or frequency changes, no GetCurrentPosition. Every other slot is declared and
- * stops the run with its name when called.
+ * What the game uses (recorded on the real game by port-work/tools/mbacprobe with
+ * MBACPROBE_SOUND=1): DirectSoundCreate8 (DSOUND ordinal 11); on the device SetCooperativeLevel
+ * (normal) and CreateSoundBuffer; one primary buffer, with SetFormat (44,100 Hz stereo 16-bit)
+ * and GetFormat once and nothing else; secondary buffers with GetStatus, Lock, Unlock, Play,
+ * Stop, SetCurrentPosition, SetVolume, SetPan (always 0) and QueryInterface for
+ * IDirectSoundNotify; on the notify object SetNotificationPositions. No 3D, no duplicates, no
+ * frequency changes, no GetCurrentPosition, no Restore. Every other slot is declared and stops
+ * the run with its name when called.
+ *
+ * Where the answer of DirectSound itself mattered and was not obvious, tests/audio/dsound_oracle.c
+ * asked Wine's (check_dsound.sh): the primary buffer's format at the normal cooperative level,
+ * and which Stop signals a buffer's DSBPN_OFFSETSTOP event.
  *
  * Buffers are PCM rings in guest memory (the sound arena, hle_kernel32.c, so turning sound
  * on moves none of the game's own allocations). Lock hands out pointers into them. The
  * mixer runs on the main thread up to the sound clock (hle_sound.h): integer arithmetic
- * only, so an unpaced capture is identical between runs and between the native and the
- * browser build. */
+ * only, so an unpaced capture is identical between runs. */
 #include "hle.h"
 #include "layout.h"
 #include "hle_sound.h"
@@ -99,6 +103,7 @@ static unsigned long long n_spec_frames;
 static FILE *cap;               /* MBR_SOUND_CAPTURE */
 static unsigned long long cap_frames;
 static FILE *slog;              /* MBR_SOUND_LOG: sound.log next to frames.log */
+static FILE *writes;            /* MBR_SOUND_WRITES: the bytes of every Unlock, in the order of sound.log's unlock lines */
 
 /* ------------------------------------------------------------------ configuration */
 int snd_enabled(void)
@@ -153,6 +158,11 @@ static void open_outputs(void)
         slog = fopen(p, "w");
         if (!slog) perror(p);
         else fprintf(slog, "# frame sample event buffer where details (sample = output frame at %d Hz)\n", SND_RATE);
+    }
+    v = getenv("MBR_SOUND_WRITES");
+    if (v && *v && slog) {
+        writes = fopen(v, "wb");
+        if (!writes) perror(v);
     }
     v = getenv("MBR_SOUND_OUT");
     opt_out = v && *v ? *v == '1' : !hle_clock_is_virtual();
@@ -322,9 +332,10 @@ static inline void fetch(const Buf *b, const uint8_t *base, uint32_t idx, int32_
  * is the same arithmetic: a mono voice's right sample was always computed from the same
  * numbers as its left, and an interpolation by a fraction of 0 adds 0.
  *
- * The formats of a match (PROGRESS-audio.md): 22,050 Hz mono 8-bit (232 of 263 buffers: every
- * second output frame is halfway between two source frames) and 44,100 Hz stereo 16-bit (the
- * music: no interpolation at all, `whole`). */
+ * The formats this game plays (tools/sound_check.py lists a run's): 16-bit throughout, effects
+ * mono at 44,100, 22,050 or 11,025 Hz (at 22,050 every second output frame is halfway between
+ * two source frames), music stereo at 48,000 or 22,050 Hz. A rate of 44,100 needs no
+ * interpolation at all (`whole`). */
 static inline __attribute__((always_inline)) uint64_t run_fmt(int32_t *out, const uint8_t *base, uint64_t pos, uint64_t step,
                                                              int32_t g, int k, const int bits, const int ch, const int whole)
 {
@@ -491,6 +502,11 @@ static void chk_speculated(int64_t from, const int16_t *lr, int n)
 
 static SndExtraSource extra_source; /* hle_sound.h: the movie's sound */
 void snd_set_extra_source(SndExtraSource fn) { extra_source = fn; spec_dirty = 1; }
+
+/* The sound log's `extra on` and `extra off`: from which output frame the extra source may add
+ * sound and from which it no longer does (tools/sound_check.py leaves that stretch out of its
+ * comparison, since the log does not hold the movie's samples). */
+void snd_log_extra(int on) { SLOG("%u %lld extra %s\n", hle_frame_number(), (long long)mix_pos, on ? "on" : "off"); }
 
 static void render(int n)
 {
@@ -762,10 +778,36 @@ static void dump_stream(uint32_t p, uint32_t n)
     if (stream_dump && p && n) fwrite(G2H(p), 1, n, stream_dump);
 }
 
+/* CRC-32 of what the game wrote, for sound.log: the probe's sound recorder
+ * (port-work/tools/mbacprobe) writes the same number for the real game's bytes. */
+static uint32_t crc_of(const uint8_t *p, uint32_t n)
+{
+    static uint32_t t[256];
+    if (!t[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; k++) v = v & 1 ? 0xedb88320u ^ (v >> 1) : v >> 1;
+            t[i] = v;
+        }
+    uint32_t v = 0xffffffffu;
+    for (uint32_t i = 0; i < n; i++) v = t[(v ^ p[i]) & 0xff] ^ (v >> 8);
+    return v ^ 0xffffffffu;
+}
+
+static void log_unlock(const Buf *b, uint32_t p, uint32_t n)
+{
+    if (!slog || !p || !n || p < b->mem || p + n > b->mem + b->size) return;
+    if (writes) fwrite(G2H(p), 1, n, writes);
+    fprintf(slog, "%u %lld unlock %ld %08x %u %u %08x\n", hle_frame_number(), (long long)mix_pos, (long)(b - bufs), b->where,
+            p - b->mem, n, crc_of((const uint8_t *)G2H(p), n));
+}
+
 static uint32_t dsb_Unlock(HleCtx *c)
 {
     Buf *b = buf_of(ARG(0));
     b->unlocks++;
+    log_unlock(b, ARG(1), ARG(2));
+    log_unlock(b, ARG(3), ARG(4));
     if (b->fresh) {
         dump_stream(ARG(1), ARG(2));
         dump_stream(ARG(3), ARG(4));
@@ -841,19 +883,65 @@ static uint32_t dsb_SetCurrentPosition(HleCtx *c)
     uint32_t p = ARG(1);
     if (b->primary || p >= b->size) return DSERR_INVALIDPARAM;
     snd_advance();
+    if ((uint32_t)(b->pos >> 32) != p / b->align)
+        SLOG("%u %lld setpos %ld %08x %u\n", hle_frame_number(), (long long)mix_pos, (long)(b - bufs), b->where, p - p % b->align);
     b->pos = (uint64_t)(p / b->align) << 32;
     if (b->fresh) b->cur_block = 0xFFFFFFFFu;
     SPEC_DIRTY();
     return DS_OK;
 }
 
+/* The primary buffer's format. The game sets the normal cooperative level (0x420c25), at which
+ * DirectSound refuses SetFormat (DSERR_PRIOLEVELNEEDED) and GetFormat goes on reporting the
+ * primary buffer's default, 22,050 Hz stereo 8-bit: Wine's does both (tests/audio/dsound_oracle.c).
+ * The game looks at neither result: it ignores SetFormat's (0x4203bc) and copies GetFormat's
+ * rate, channel count and sample size (0x4203cd, 0x12 bytes) over its own record of them, which
+ * nothing reads afterwards (its three buffer-creating routines take the format from the sound
+ * file). The mixer's output format is its own either way, as the device's is under Windows. */
 static uint32_t dsb_SetFormat(HleCtx *c)
 {
     Buf *b = buf_of(ARG(0));
     uint32_t w = ARG(1);
     if (!b->primary) return 0x88780032u; /* DSERR_INVALIDCALL */
-    hle_log("  primary format: tag %u, %u ch, %u Hz, %u bits (the mixer always outputs %u Hz stereo 16-bit)\n", rd16(w),
-            rd16(w + 2), rd32(w + 4), rd16(w + 14), SND_RATE);
+    hle_log("  primary format asked: tag %u, %u ch, %u Hz, %u bits: refused at the normal cooperative level, as DirectSound "
+            "does (the mixer outputs %u Hz stereo 16-bit)\n", rd16(w), rd16(w + 2), rd32(w + 4), rd16(w + 14), SND_RATE);
+    return 0x88780046u; /* DSERR_PRIOLEVELNEEDED */
+}
+
+static uint32_t dsb_GetFormat(HleCtx *c)
+{
+    Buf *b = buf_of(ARG(0));
+    uint32_t out = ARG(1), n = ARG(2), pn = ARG(3);
+    uint8_t w[18] = { 0 };
+    const uint32_t rate = b->primary ? 22050 : b->rate;
+    const uint16_t ch = b->primary ? 2 : b->channels, bits = b->primary ? 8 : b->bits;
+    const uint16_t align = (uint16_t)(ch * bits / 8);
+    const uint32_t bps = rate * align;
+    w[0] = 1; /* WAVE_FORMAT_PCM */
+    w[2] = (uint8_t)ch;
+    memcpy(w + 4, &rate, 4);  /* little-endian hosts only, as the capture */
+    memcpy(w + 8, &bps, 4);
+    w[12] = (uint8_t)align;
+    w[14] = (uint8_t)bits;
+    if (out) {
+        if (n > sizeof w) n = sizeof w;
+        memcpy(G2H(out), w, n);
+    } else {
+        n = sizeof w; /* a NULL buffer asks for the size */
+    }
+    if (pn) wr32(pn, n);
+    return DS_OK;
+}
+
+/* Pan: the game sets it on every buffer it creates and again at every Play, from a field of
+ * its sound object (+0x10) whose only writer (0x4205b0) has one caller (0x420ca2), which
+ * passes 0. So the mixer has no pan, and a value other than 0 stops the run by name rather
+ * than play centred without saying so. */
+static uint32_t dsb_SetPan(HleCtx *c)
+{
+    int32_t v = (int32_t)ARG(1);
+    if (v < -10000 || v > 10000) return DSERR_INVALIDPARAM;
+    if (v) hle_stop("IDirectSoundBuffer8::SetPan with a pan other than 0 is not implemented");
     return DS_OK;
 }
 
@@ -874,6 +962,7 @@ static uint32_t dsb_Stop(HleCtx *c)
 {
     Buf *b = buf_of(ARG(0));
     snd_advance();
+    const int was = b->playing || b->held;
     if (b->playing) {
         n_stop++;
         SLOG("%u %lld stop %ld %08x pos %u\n", hle_frame_number(), (long long)mix_pos, (long)(b - bufs), b->where,
@@ -883,7 +972,12 @@ static uint32_t dsb_Stop(HleCtx *c)
     b->hold = b->held = 0;
     hle_fast_buffer_stopped(b->obj);
     SPEC_DIRTY();
-    fire_stop(b); /* as Wine: every Stop signals the DSBPN_OFFSETSTOP events */
+    /* Only a Stop that stops something signals the DSBPN_OFFSETSTOP events: Wine's DirectSound
+     * leaves the event alone when the buffer never played or is stopped already and signals it
+     * when it was playing (tests/audio/dsound_oracle.c). This game depends on it: it stops a
+     * music buffer twice before the first Play (0x42115a, 0x420732), and the stream's thread ends
+     * on that event (0x42120a). */
+    if (was) fire_stop(b);
     return DS_OK;
 }
 
@@ -895,10 +989,10 @@ static uint32_t dsb_Stop(HleCtx *c)
 #define DSB "IDirectSoundBuffer8"
 static const HleDef dsb_methods[] = {
     QI_AR(DSB, dsb_QueryInterface, dsb_Release),
-    M(DSB, "GetCaps", 8), M(DSB, "GetCurrentPosition", 12), M(DSB, "GetFormat", 16), M(DSB, "GetVolume", 8),
+    M(DSB, "GetCaps", 8), M(DSB, "GetCurrentPosition", 12), MI(DSB, "GetFormat", 16, dsb_GetFormat), M(DSB, "GetVolume", 8),
     M(DSB, "GetPan", 8), M(DSB, "GetFrequency", 8), MI(DSB, "GetStatus", 8, dsb_GetStatus), M(DSB, "Initialize", 12),
     MI(DSB, "Lock", 32, dsb_Lock), MI(DSB, "Play", 16, dsb_Play), MI(DSB, "SetCurrentPosition", 8, dsb_SetCurrentPosition),
-    MI(DSB, "SetFormat", 8, dsb_SetFormat), MI(DSB, "SetVolume", 8, dsb_SetVolume), M(DSB, "SetPan", 8),
+    MI(DSB, "SetFormat", 8, dsb_SetFormat), MI(DSB, "SetVolume", 8, dsb_SetVolume), MI(DSB, "SetPan", 8, dsb_SetPan),
     M(DSB, "SetFrequency", 8), MI(DSB, "Stop", 4, dsb_Stop), MI(DSB, "Unlock", 20, dsb_Unlock), M(DSB, "Restore", 4),
     M(DSB, "SetFX", 16), M(DSB, "AcquireResources", 16), M(DSB, "GetObjectInFX", 20),
 };
@@ -1060,7 +1154,13 @@ static uint32_t ds_CreateSoundBuffer(HleCtx *c)
     return DS_OK;
 }
 
-static uint32_t ds_SetCooperativeLevel(HleCtx *c) { (void)c; return DS_OK; }
+/* The game asks for the normal level (0x420c25). The primary buffer's SetFormat and GetFormat
+ * above answer for that level only, so another one stops the run rather than get its answers. */
+static uint32_t ds_SetCooperativeLevel(HleCtx *c)
+{
+    if (ARG(2) != 1) hle_stop("IDirectSound8::SetCooperativeLevel with a level other than DSSCL_NORMAL is not implemented");
+    return DS_OK;
+}
 
 static uint32_t ds_Release(HleCtx *c)
 {
@@ -1114,13 +1214,20 @@ uint32_t snd_DirectSoundCreate8(HleCtx *c)
 }
 
 /* ------------------------------------------------------------------ per frame, report */
-/* The game's sound-request table (oracle state set): one byte per effect id at 0xa4cd64,
- * set by FUN_004540b0 during the frame's game logic and played and cleared by FUN_004540d0
- * right after the frame limiter returns. With MBR_SOUND_LOG=1 each frame's requests go to
- * sound.log, so the plays that follow can be checked against them (slot = id + 100, the
- * buffer pointer at 0x6962fc + 4 * slot). */
-#define REQ_TABLE GAME_SOUND_REQ_TABLE /* game.h; 0 = not located yet: no request lines */
+/* The game's sound requests (game.h): one byte per effect id, set during the frame's game
+ * logic and played and cleared right after the frame limiter returns. With MBR_SOUND_LOG=1
+ * each frame's requests go to sound.log as id:buffer (the buffer's number in this file's
+ * create lines, - if the effect is not loaded), so the plays that follow can be checked
+ * against them (tools/sound_check.py). */
+#define REQ_TABLE GAME_SOUND_REQ_TABLE /* 0 = not located: no request lines */
 #define REQ_COUNT 1500u
+
+static int buf_index_of(uint32_t obj)
+{
+    for (int i = 0; i < nbufs; i++)
+        if (bufs[i].used && bufs[i].obj == obj) return i;
+    return -1;
+}
 
 void snd_frame(unsigned frame)
 {
@@ -1131,7 +1238,11 @@ void snd_frame(unsigned frame)
         for (uint32_t id = 0; id < REQ_COUNT; id++)
             if (rd8(REQ_TABLE + id)) {
                 if (!any++) fprintf(slog, "%u %lld request", frame, (long long)mix_pos);
-                fprintf(slog, " %u", id + 100);
+                const uint32_t o = GAME_SOUND_OBJ_TABLE ? rd32(GAME_SOUND_OBJ_TABLE + 4 * id) : 0;
+                const uint32_t arr = o ? rd32(o + 4) : 0;
+                const int bi = arr ? buf_index_of(rd32(arr)) : -1;
+                if (bi >= 0) fprintf(slog, " %u:%d", id, bi);
+                else fprintf(slog, " %u:-", id);
             }
         if (any) fputc('\n', slog);
     }
@@ -1178,6 +1289,7 @@ void snd_shutdown(void)
 {
     capture_finish();
     if (stream_dump) { fclose(stream_dump); stream_dump = NULL; }
+    if (writes) { fclose(writes); writes = NULL; }
     if (slog) { fclose(slog); slog = NULL; }
     if (host_open) host_audio_close();
 }

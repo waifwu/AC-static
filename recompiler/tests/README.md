@@ -76,6 +76,10 @@ The run also compares how the lifter evaluates each condition (`mbrecomp/forms.p
 
 The suite does not cover these paths: calls through the IAT (`CALL_IMPORT`, `call/jmp dword ptr [IAT]`; the form `call m32` is tested via a non-IAT pointer), `jump_indirect`/`call_indirect` into HLE thunks, and threads. The start-up run (`make run`) and its trace comparison exercise them.
 
+## tests/audio
+
+Not a lifter test. `tests/audio/check_dsound.sh` builds `dsound_oracle.c`, runs it under Wine 11 and compares what Wine's DirectSound answers with `dsound_oracle.expected`, the answers `runtime/hle_dsound.c` was written to: the primary buffer's format at the normal cooperative level, and which `Stop` signals a buffer's stop notification. It plays one silent buffer for 0.3 s. `make` here does not run it.
+
 ## Adding a test
 
 Add to a module's `make(rng)` list: `Snippet(name, group, body_lines, inputs, mem_size, wrap=True|False, check=…)`. `{L}` in the body is a label prefix unique to the snippet. `tail=` holds code placed after it (callees, jump tables). Build inputs with `lib.harness.make_input` and put `{'defined': mask}` in `meta` when some flags are undefined. Snippet names must be unique.

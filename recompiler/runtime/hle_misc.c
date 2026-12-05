@@ -173,6 +173,11 @@ static uint32_t did_SetProperty(HleCtx *c)
     if (rd32(com_extra(ARG(0))) == 3) hle_input_joy_property((int)rd32(com_extra(ARG(0)) + 4), ARG(1), ARG(2));
     return 0;
 }
+static uint32_t did_EnumObjects(HleCtx *c)
+{
+    if (rd32(com_extra(ARG(0))) != 3) hle_stop("IDirectInputDevice8A::EnumObjects on a device that is not a joystick is not implemented");
+    return hle_input_joy_objects((int)rd32(com_extra(ARG(0)) + 4), ARG(1), ARG(2), ARG(3));
+}
 static uint32_t did_GetDeviceData(HleCtx *c) { if (ARG(3)) wr32(ARG(3), 0); return 0; }
 
 #define DI8 "IDirectInput8A"
@@ -187,7 +192,7 @@ static ComClass cls_di8 = { DI8, di8_methods, sizeof di8_methods / sizeof di8_me
 #define DID "IDirectInputDevice8A"
 static const HleDef did8_methods[] = {
     QI_ADDREF_RELEASE(DID),
-    M(DID, "GetCapabilities", 8), M(DID, "EnumObjects", 16), M(DID, "GetProperty", 12), MI(DID, "SetProperty", 12, did_SetProperty),
+    M(DID, "GetCapabilities", 8), MI(DID, "EnumObjects", 16, did_EnumObjects), M(DID, "GetProperty", 12), MI(DID, "SetProperty", 12, did_SetProperty),
     MI(DID, "Acquire", 4, ok0), MI(DID, "Unacquire", 4, ok0), MI(DID, "GetDeviceState", 12, did_GetDeviceState),
     MI(DID, "GetDeviceData", 20, did_GetDeviceData), MI(DID, "SetDataFormat", 8, ok0),
     M(DID, "SetEventNotification", 8), MI(DID, "SetCooperativeLevel", 12, ok0), M(DID, "GetObjectInfo", 16),

@@ -15,6 +15,11 @@
 #                                      # three files the game rewrites (app.cfg, cfg.cfg,
 #                                      # _Ranking.dat) are put back afterwards. Output goes to
 #                                      # MBAC_PROBE_OUT (default runs/probe_<time>).
+#                                      # With MBACPROBE_SOUND=1 the probe also answers the
+#                                      # game's DirectSoundCreate8 with a silent recorder
+#                                      # (sound.log in the same folder; mbacprobe_sound.c),
+#                                      # which is how the game gets as far as using sound
+#                                      # under this Wine at all.
 #
 # State on 2026-11-27: the disc's mbacPC.exe starts, reads comap.dat, starts reg.exe and then
 # only waits, re-reading comap.dat once a second. reg.exe looks for the disc in a CD drive with

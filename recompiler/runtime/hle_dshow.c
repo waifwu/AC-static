@@ -1,14 +1,15 @@
 /* DirectShow HLE: the filter graph the opening movie is played through.
  *
- * The game (FUN_00418c30 and neighbours, PROGRESS-movie.md) creates CLSID_FilterGraph,
- * queries IMediaControl, IVideoWindow, IMediaEventEx, IMediaSeeking and IMediaPosition,
- * asks for its notify message (WM_USER+2) with SetNotifyFlags(0) / SetNotifyWindow, then
- * per movie: AddSourceFilter(file), FindPin(L"Output"), a remove/re-add dance over
- * EnumFilters, Render(pin), SetTimeFormat(TIME_FORMAT_MEDIA_TIME), put_CurrentPosition(0),
- * and the video window set-up (style, owner = the game window, 0,0,640,480, visible,
- * foreground); then Run. It learns the end from its window procedure (0x43da80 ->
- * 0x418d70): GetEvent until E_ABORT; EC_COMPLETE / EC_USERABORT stop the graph (or rewind
- * it when the loop flag 0x47bc70 is set; the script's MP command clears it).
+ * This game (addresses are the calls' return addresses in a run's log) creates
+ * CLSID_FilterGraph and queries five more interfaces on it (0x42244d to 0x4224c1:
+ * IMediaControl, IMediaEventEx, IVideoWindow, IMediaSeeking, IMediaPosition), then names its
+ * window for the graph's events (SetNotifyWindow, 0x4224e5). For the opening movie it calls
+ * Stop, RenderFile(".\\MBAC_OP.mpg") (0x4221eb), SetTimeFormat, put_CurrentPosition(0), sets
+ * the video window up (hidden, owner = the game window, style, position, visible), then Run
+ * (0x42217e). It learns the end from GetEvent (0x422530) and stops the graph. It does all of
+ * this twice in a run: once at start-up for nothing (created and released), once for the movie.
+ * The copy came with ReACT's other route as well (AddSourceFilter, FindPin, Render and the
+ * filter enumeration around them: docs/from-react/PROGRESS-movie.md); this game does not use it.
  *
  * What this models, and what it does not:
  *   - One graph at a time (the game never has two). Its interfaces share one reference
@@ -21,9 +22,9 @@
  *   - The picture: while the video window is visible, the present shows the movie (from
  *     the back end, black when it has none) instead of the game's surface. The game only
  *     ever places it over its whole client area.
- *   - MBR_MOVIE (see README "Opening movie"): `play` runs the movie for its length,
+ *   - MBR_MOVIE (README, "Sound, input and the opening movie"): `play` runs the movie for its length,
  *     `end` raises EC_COMPLETE as soon as it runs. Unset: `play`, except in a paced run
- *     with no back end that can show the file, where a black window for 86 s helps no one.
+ *     with no back end that can show the file, where a black window for the movie's length helps no one.
  *   - A file that is missing or not an MPEG-1 system stream: AddSourceFilter / Render
  *     fail as DirectShow's would, and Run completes at once (with no renderer, a real
  *     graph would never send EC_COMPLETE and the game would wait for a key).
@@ -398,6 +399,7 @@ static uint32_t mc_Run(HleCtx *c)
         g.state = 2;
         g.t0 = hle_sound_clock() - g.pos;
         snd_set_extra_source(mix_movie); /* re-speculate the mix with the movie's sound in it */
+        snd_log_extra(1);
         hle_log("  DirectShow: Run at position %.3f s, frame %u\n", g.pos, hle_frame_number());
         if (g.shows) movie_be_state(1, g.pos);
         const HostConfig *hc = host_config();
@@ -417,6 +419,7 @@ static void to_state(int st)
 {
     if (g.state == 2) snd_set_extra_source(mix_movie); /* marks the speculative mix stale: no movie sound past a stop */
     if (g.state == 2) {
+        snd_log_extra(0);
         g.pos = now_pos();
         if (g.pos > g.duration && g.rendered) g.pos = g.duration;
         if (g.shows) movie_be_state(0, g.pos);
