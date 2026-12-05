@@ -319,3 +319,80 @@ test('a failed automatic flush retries by itself', async () => {
   assert.deepEqual(await readFakeFile(root, ['user', 'ReACT', 'cfg.cfg']), new Uint8Array([9]));
   await fs.unmount();
 });
+
+test('folders: mkdir and rmdir as the game uses them for replay\\ReplayTmp, and a mount\'s userDirs', async () => {
+  const { root, set } = await makeRoot();
+  // the fixture mounts with one more folder named the way this game's mount names its Replay folder
+  const mounts = FIXTURE_MOUNTS.map((m, i) => (i === 0 ? { ...m, userDirs: ['Saves'] } : m));
+  const fs = await mountReal({ rootHandle: root, mounts, cwd: FIXTURE_CWD, manifest: set.manifest, autoFlushMs: null });
+  assert.equal(fs.stat('Saves').isDir, true);
+  assert.equal(fs.stat('saves').area, 'user');
+  assert.equal(fs.stat('replay'), null, 'userDirs replaces the fixture folder\'s built-in replay');
+
+  // CreateDirectoryA: the parent must be there, and a second call says it exists
+  assert.throws(() => fs.mkdir('.\\nowhere\\ReplayTmp'), (e) => e instanceof VfsError && e.code === 'ENOTDIR');
+  fs.mkdir('.\\saves\\ReplayTmp');
+  assert.equal(fs.stat('saves\\replaytmp').isDir, true);
+  assert.throws(() => fs.mkdir('.\\saves\\ReplayTmp'), (e) => e.code === 'EEXIST');
+  fs.writeFile('.\\saves\\ReplayTmp\\00.rpd', new Uint8Array([1, 2]));
+  await fs.flush();
+  assert.deepEqual(await readFakeFile(root, ['user', mounts[0].dir, 'Saves', 'ReplayTmp', '00.rpd']), new Uint8Array([1, 2]));
+
+  // RemoveDirectoryA: not while a file is in it; then gone, also from storage; imported folders stay
+  assert.throws(() => fs.rmdir('.\\saves\\ReplayTmp'), (e) => e.code === 'ENOTEMPTY' && e.win32 === 145);
+  fs.unlink('.\\saves\\ReplayTmp\\00.rpd');
+  fs.rmdir('.\\saves\\ReplayTmp');
+  assert.equal(fs.stat('saves\\ReplayTmp'), null);
+  assert.throws(() => fs.rmdir('.\\saves\\ReplayTmp'), (e) => e.code === 'ENOENT');
+  assert.throws(() => fs.rmdir(FIXTURE_CWD), (e) => e.code === 'EACCES' || e.code === 'ENOENT');
+  await fs.flush();
+  await assert.rejects(readFakeFile(root, ['user', mounts[0].dir, 'Saves', 'ReplayTmp', '00.rpd']));
+
+  // made again after a removal that was not flushed yet: the new folder and file survive the flush
+  fs.mkdir('.\\saves\\ReplayTmp');
+  fs.rmdir('.\\saves\\ReplayTmp');
+  fs.mkdir('.\\saves\\ReplayTmp');
+  fs.writeFile('.\\saves\\ReplayTmp\\01.rpd', new Uint8Array([7]));
+  await fs.flush();
+  assert.deepEqual(await readFakeFile(root, ['user', mounts[0].dir, 'Saves', 'ReplayTmp', '01.rpd']), new Uint8Array([7]));
+  await fs.unmount();
+});
+
+test('folders: a rename moves a folder with what is in it (a replay is saved so), and entries carry dates', async () => {
+  const { root, set } = await makeRoot();
+  const mounts = FIXTURE_MOUNTS.map((m, i) => (i === 0 ? { ...m, userDirs: ['Saves'] } : m));
+  const open = () => mountReal({ rootHandle: root, mounts, cwd: FIXTURE_CWD, manifest: set.manifest, autoFlushMs: null });
+  let fs = await open();
+  const t0 = Date.now();
+  fs.mkdir('.\\saves\\ReplayTmp');
+  fs.writeFile('.\\saves\\ReplayTmp\\00.rpd', new Uint8Array([1, 2]));
+  fs.writeFile('.\\saves\\ReplayTmp\\01.rpd', new Uint8Array([3]));
+  await fs.flush();
+
+  // MoveFileA on the folder, as the C runtime's rename calls it
+  fs.rename('.\\saves\\ReplayTmp', '.\\saves\\Versus00');
+  assert.equal(fs.stat('saves\\ReplayTmp'), null);
+  assert.equal(fs.stat('saves\\ReplayTmp\\00.rpd'), null);
+  assert.deepEqual(fs.list('.\\saves\\Versus00').map((e) => e.name), ['00.rpd', '01.rpd']);
+  assert.deepEqual(fs.readAtSync('.\\saves\\versus00\\00.rpd', 0, 9), new Uint8Array([1, 2]));
+  // the folder and its files have dates, of about now
+  for (const e of [fs.stat('saves\\Versus00'), ...fs.list('.\\saves\\Versus00'), ...fs.list('.\\saves').filter((x) => x.name === 'Versus00')]) {
+    assert.ok(e.mtime >= t0 - 5000 && e.mtime <= Date.now() + 5000, `a date of about now: ${e.mtime}`);
+  }
+  // a name that is taken, a folder into itself, an imported folder
+  fs.mkdir('.\\saves\\ReplayTmp');
+  assert.throws(() => fs.rename('.\\saves\\ReplayTmp', '.\\saves\\Versus00'), (e) => e.code === 'EEXIST');
+  assert.throws(() => fs.rename('.\\saves\\Versus00', '.\\saves\\Versus00\\in'), (e) => e instanceof VfsError);
+  assert.throws(() => fs.rename('.\\saves\\nothing', '.\\saves\\Versus01'), (e) => e.code === 'ENOENT');
+  await fs.flush();
+  assert.deepEqual(await readFakeFile(root, ['user', mounts[0].dir, 'Saves', 'Versus00', '01.rpd']), new Uint8Array([3]));
+  await assert.rejects(readFakeFile(root, ['user', mounts[0].dir, 'Saves', 'ReplayTmp', '00.rpd']));
+  await fs.unmount();
+
+  // mounted again: the folder is there under its new name, with its files and a date
+  fs = await open();
+  assert.deepEqual(fs.list('.\\saves\\Versus00').map((e) => [e.name, e.size]), [['00.rpd', 2], ['01.rpd', 1]]);
+  assert.equal(fs.stat('saves\\ReplayTmp').isDir, true);
+  assert.ok(fs.stat('saves\\Versus00').mtime > 0);
+  await fs.unmount();
+});

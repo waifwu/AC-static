@@ -828,7 +828,8 @@ void thr_dump_states(FILE *f)
         }
         /* return addresses on the guest stack, to place the wait */
         fprintf(f, "\n      stack:");
-        for (int k = 0, n = 0; k < 64 && n < 8; k++) {
+        int deep = getenv("MBR_STACK_DEEP") != NULL; /* past large locals: 16 addresses from 1024 words */
+        for (int k = 0, n = 0; k < (deep ? 1024 : 64) && n < (deep ? 16 : 8); k++) {
             uint32_t v = rd32(c->r[R_ESP] + 4u * (uint32_t)k);
             if (v >= GAME_TEXT_LO && v < GAME_TEXT_HI) { fprintf(f, " %08x", v); n++; }
         }

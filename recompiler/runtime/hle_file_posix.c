@@ -191,6 +191,69 @@ int hf_delete(const char *gp, uint32_t *err)
     return 0;
 }
 
+/* A new folder is made in the overlay, like every write. Its parent must exist, there or in
+ * the game folder (the game makes .\\replay\\ReplayTmp inside the install's Replay folder). */
+int hf_mkdir(const char *gp, uint32_t *err)
+{
+    char host[1100], rel[1024];
+    int m = map_path(gp, host, sizeof host, rel, sizeof rel);
+    size_t n = strlen(rel);
+    while (n && rel[n - 1] == '/') rel[--n] = 0;
+    if (m <= 0 || !n) { *err = 5; return -1; }   /* never outside the game folder */
+    struct stat st;
+    if (stat(host, &st) == 0) { *err = 183; return -1; }
+    char par[1024], ph[1100];
+    snprintf(par, sizeof par, "%s", rel);
+    char *sl = strrchr(par, '/');
+    if (sl) {
+        *sl = 0;
+        snprintf(ph, sizeof ph, "%s/%s", hle_config()->overlay_dir, par);
+        int there = stat(ph, &st) == 0 && S_ISDIR(st.st_mode);
+        if (!there) {
+            snprintf(ph, sizeof ph, "%s/%s", hle_config()->game_dir, par);
+            there = stat(ph, &st) == 0 && S_ISDIR(st.st_mode);
+        }
+        if (!there) { *err = 3; return -1; }
+    }
+    char ov[1100];
+    overlay_path(rel, ov, sizeof ov);   /* makes the parents in the overlay */
+    if (mkdir(ov, 0755) != 0) { *err = errno == EEXIST ? 183 : errno_to_win(); return -1; }
+    return 0;
+}
+
+/* Only a folder the game made itself (it lies in the overlay) can go. */
+int hf_rmdir(const char *gp, uint32_t *err)
+{
+    char host[1100], rel[1024];
+    int m = map_path(gp, host, sizeof host, rel, sizeof rel);
+    size_t n = strlen(rel);
+    while (n && rel[n - 1] == '/') rel[--n] = 0;
+    if (m <= 0 || !n) { *err = 5; return -1; }
+    char ov[1100];
+    snprintf(ov, sizeof ov, "%s/%s", hle_config()->overlay_dir, rel);
+    struct stat st;
+    if (stat(ov, &st) != 0) { *err = stat(host, &st) == 0 ? 5 : 2; return -1; }
+    if (!S_ISDIR(st.st_mode)) { *err = 267; return -1; }
+    if (rmdir(ov) != 0) { *err = errno == ENOTEMPTY || errno == EEXIST ? 145 : errno_to_win(); return -1; }
+    return 0;
+}
+
+/* Only what the game wrote itself (it lies in the overlay) can be moved, and it stays there. */
+int hf_move(const char *from, const char *to, uint32_t *err)
+{
+    char h1[1100], r1[1024], h2[1100], r2[1024];
+    int m1 = map_path(from, h1, sizeof h1, r1, sizeof r1), m2 = map_path(to, h2, sizeof h2, r2, sizeof r2);
+    if (m1 <= 0 || m2 <= 0 || !r1[0] || !r2[0]) { *err = 5; return -1; }
+    char o1[1100], o2[1100];
+    snprintf(o1, sizeof o1, "%s/%s", hle_config()->overlay_dir, r1);
+    struct stat st;
+    if (stat(o1, &st) != 0) { *err = stat(h1, &st) == 0 ? 5 : 2; return -1; }
+    if (stat(h2, &st) == 0) { *err = 183; return -1; }
+    overlay_path(r2, o2, sizeof o2);   /* makes the new name's parents in the overlay */
+    if (rename(o1, o2) != 0) { *err = errno_to_win(); return -1; }
+    return 0;
+}
+
 static int wild_match(const char *m, const char *s) /* DOS wildcards, case-insensitive */
 {
     for (; *m; m++, s++) {

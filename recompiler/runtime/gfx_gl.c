@@ -205,10 +205,9 @@ static GLuint textures[MAX_TEX];
 static uint8_t tex_used[MAX_TEX];
 static int tex_w[MAX_TEX], tex_h[MAX_TEX]; /* storage size, 0 until the first upload */
 
-typedef struct { GLuint fbo, color; int w, h, fmt; } Target;
+typedef struct { GLuint fbo, color; int w, h, fmt; int tex; /* gfx_target_texture's handle, 0 = none */ } Target;
 #define MAX_RT 16
-static Target rts[MAX_RT];
-static int n_rt = 1; /* handle 0 = none */
+static Target rts[MAX_RT]; /* handle 0 = none; a slot with fbo 0 is free */
 
 typedef struct { int mag, min, u, v; GLuint s; } Sampler;
 static Sampler samplers[64];
@@ -315,7 +314,7 @@ void gfx_texture_upload(int t, int w, int h, const uint8_t *rgba)
 
 void gfx_texture_free(int t)
 {
-    if (t <= 0 || t >= MAX_TEX || !tex_used[t]) return;
+    if (t <= 0 || t >= MAX_TEX || tex_used[t] != 1) return; /* 2: a target's colour, freed with the target */
     gl_leave_draw();
     glDeleteTextures(1, &textures[t]);
     tex_used[t] = 0;
@@ -325,9 +324,13 @@ int gfx_target_new(int w, int h) { return gfx_target_new_fmt(w, h, GFX_FMT_RGBA8
 
 int gfx_target_new_fmt(int w, int h, int fmt)
 {
-    if (n_rt >= MAX_RT) { fprintf(stderr, "gfx: out of render targets\n"); exit(1); }
+    int slot = 0;
+    for (int i = 1; i < MAX_RT && !slot; i++)
+        if (!rts[i].fbo) slot = i;
+    if (!slot) { fprintf(stderr, "gfx: out of render targets\n"); exit(1); }
     gl_leave_draw();
-    Target *t = &rts[n_rt];
+    Target *t = &rts[slot];
+    t->tex = 0;
     t->w = w;
     t->h = h;
     t->fmt = fmt;
@@ -353,7 +356,35 @@ int gfx_target_new_fmt(int w, int h, int fmt)
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    return n_rt++;
+    return slot;
+}
+
+int gfx_target_texture(int rt)
+{
+    Target *t = &rts[rt];
+    if (t->tex) return t->tex;
+    for (int i = 1; i < MAX_TEX; i++)
+        if (!tex_used[i]) {
+            tex_used[i] = 2;
+            textures[i] = t->color;
+            tex_w[i] = t->w;
+            tex_h[i] = t->h;
+            return t->tex = i;
+        }
+    fprintf(stderr, "gfx: out of textures\n");
+    exit(1);
+}
+
+void gfx_target_free(int rt)
+{
+    Target *t = &rts[rt];
+    if (rt <= 0 || rt >= MAX_RT || !t->fbo) return;
+    gl_leave_draw(); /* sends the collected draws: some may draw into it or sample it */
+    if (t->tex) tex_used[t->tex] = 0;
+    if (gl.fbo == t->fbo) { glBindFramebuffer(GL_FRAMEBUFFER, 0); gl.fbo = 0; }
+    glDeleteFramebuffers(1, &t->fbo);
+    glDeleteTextures(1, &t->color);
+    memset(t, 0, sizeof *t);
 }
 
 void gfx_target_clear(int rt, int x0, int y0, int x1, int y1, uint32_t argb)

@@ -41,6 +41,7 @@ export const WIN32_ERRORS = Object.freeze({
   EISDIR: 5,
   EINVAL: 87, // ERROR_INVALID_PARAMETER
   EEXIST: 80, // ERROR_FILE_EXISTS
+  ENOTEMPTY: 145, // ERROR_DIR_NOT_EMPTY
   EBUSY: 32, // ERROR_SHARING_VIOLATION
   EIO: 1117, // ERROR_IO_DEVICE
 });
@@ -159,8 +160,10 @@ export class GameFs {
       await this._openSyncHandles();
     }
     await this._loadUser();
-    // The game cannot create folders (no CreateDirectory import) and needs replay\ (plan §2.6).
-    for (const mt of this.mounts) if (foldCase(mt.dir) === 'react') this._mkdirUser([mt.dir, 'replay']);
+    // Folders the installed game has but no imported file lies in exist only in the user area:
+    // a mount names them in userDirs. (The test fixtures' ReACT folder gets its replay\ this way
+    // without saying so: that game cannot create folders and needs it.)
+    for (const mt of this.mounts) for (const d of mt.userDirs || (foldCase(mt.dir) === 'react' ? ['replay'] : [])) this._mkdirUser([mt.dir, d]);
     this._scheduleFlush();
   }
 
@@ -218,13 +221,23 @@ export class GameFs {
     const userRoot = await getDir(this.root, [USER_DIR], { create: true });
     const files = await listTreeWithDirs(userRoot);
     let total = 0;
+    // Storage keeps a date for each file and none for a folder: a folder gets that of the newest
+    // file in it (the replay list shows a saved replay's folder date).
+    const newest = new Map();
     for (const f of files) {
       if (f.isDir) { this._mkdirUser(f.parts); continue; }
       this._mkdirUser(f.parts.slice(0, -1));
-      const data = new Uint8Array(await (await f.handle.getFile()).arrayBuffer());
+      const file = await f.handle.getFile();
+      const data = new Uint8Array(await file.arrayBuffer());
+      const mtime = Number.isFinite(file.lastModified) && file.lastModified > 0 ? file.lastModified : Date.now();
       total += data.length;
-      this.user.set(foldCase(f.parts.join('/')), { name: f.parts[f.parts.length - 1], isDir: false, data, length: data.length, mtime: Date.now() });
+      this.user.set(foldCase(f.parts.join('/')), { name: f.parts[f.parts.length - 1], isDir: false, data, length: data.length, mtime });
+      for (let i = 1; i < f.parts.length; i++) {
+        const dk = foldCase(f.parts.slice(0, i).join('/'));
+        if (!(newest.get(dk) >= mtime)) newest.set(dk, mtime);
+      }
     }
+    for (const [dk, mtime] of newest) { const d = this.user.get(dk); if (d && d.isDir) d.mtime = mtime; }
     if (total > USER_LIMIT_WARN) this.info.warnings.push(`user area holds ${total} bytes in memory`);
   }
 
@@ -263,7 +276,7 @@ export class GameFs {
   stat(path) {
     const r = this._resolve(path);
     const u = this.user.get(r.key);
-    if (u) return { name: u.name, size: u.isDir ? 0 : u.length, isDir: u.isDir, area: 'user' };
+    if (u) return { name: u.name, size: u.isDir ? 0 : u.length, isDir: u.isDir, area: 'user', mtime: u.mtime };
     const g = this.game.get(r.key);
     if (g) return { name: g.name, size: g.size, isDir: false, area: 'game' };
     if (this.gameDirs.has(r.key)) return { name: r.rel.length ? r.rel[r.rel.length - 1] : r.mount.dir, size: 0, isDir: true, area: 'game' };
@@ -301,7 +314,7 @@ export class GameFs {
     const prefix = r.key + '/';
     for (const [k, n] of this.user) {
       if (!k.startsWith(prefix) || k.indexOf('/', prefix.length) >= 0) continue;
-      if (matchWildcard(pattern, n.name)) out.set(foldCase(n.name), { name: n.name, size: n.isDir ? 0 : n.length, isDir: n.isDir, area: 'user' });
+      if (matchWildcard(pattern, n.name)) out.set(foldCase(n.name), { name: n.name, size: n.isDir ? 0 : n.length, isDir: n.isDir, area: 'user', mtime: n.mtime });
     }
     const gd = this.gameDirs.get(r.key);
     if (gd) {
@@ -345,6 +358,8 @@ export class GameFs {
       this._mirrorDir(pkey, r);
       node = { name: r.rel[r.rel.length - 1], isDir: false, data: new Uint8Array(0), length: 0, mtime: Date.now() };
       this.user.set(r.key, node);
+      const parent = this.user.get(pkey);
+      if (parent) parent.mtime = node.mtime; // a new entry changes its folder's date, as on Windows
       this.deleted.delete(r.key);
       this._markDirty(r.key);
     } else if (truncate) {
@@ -369,7 +384,7 @@ export class GameFs {
 
   fstat(fd) {
     const f = this._fd(fd);
-    return f.kind === 'game' ? { name: f.g.name, size: f.g.size, area: 'game' } : { name: f.node.name, size: f.node.length, area: 'user' };
+    return f.kind === 'game' ? { name: f.g.name, size: f.g.size, area: 'game' } : { name: f.node.name, size: f.node.length, area: 'user', mtime: f.node.mtime };
   }
 
   // ------------------------------------------------------------ reads
@@ -577,12 +592,12 @@ export class GameFs {
     const b = this._resolve(to);
     const node = this.user.get(a.key);
     if (!node) throw new VfsError(this.game.has(a.key) ? 'EACCES' : 'ENOENT', `cannot move ${from}`);
-    if (node.isDir) throw new VfsError('EACCES', 'moving folders is not supported');
     if (this.game.has(b.key)) throw new VfsError('EACCES', `imported files are read-only: ${to}`);
-    if (this.user.has(b.key) && !replace) throw new VfsError('EEXIST', `already exists: ${to}`);
+    if (this.user.has(b.key) && !(replace && !node.isDir)) throw new VfsError('EEXIST', `already exists: ${to}`);
     const pkey = this._parentKey(b.key);
     if (pkey === null || !this._isDirKey(pkey)) throw new VfsError('ENOTDIR', `folder does not exist for ${to}`);
     this._mirrorDir(pkey, b);
+    if (node.isDir) return this._renameDir(a, b, node);
     const oldParts = this._userParts(a.key, node.name);
     this.user.delete(a.key);
     this.dirty.delete(a.key);
@@ -593,7 +608,22 @@ export class GameFs {
     this._markDirty(b.key);
   }
 
-  /** CreateDirectoryA (the game itself never calls it; the HLE may). */
+  /** A user-area folder under a new name, with everything in it (the game saves a replay this way). */
+  _renameDir(a, b, node) {
+    if (this.gameDirs.has(a.key)) throw new VfsError('EACCES', 'imported folders are read-only');
+    if (this.gameDirs.has(b.key)) throw new VfsError('EEXIST', 'an imported folder has that name');
+    if (b.key === a.key || b.key.startsWith(a.key + '/')) throw new VfsError('EINVAL', 'a folder cannot move into itself');
+    const oldParts = this._userParts(a.key, node.name);
+    const inside = [...this.user.keys()].filter((k) => k.startsWith(a.key + '/')).sort();
+    const moved = [[a.key, b.key], ...inside.map((k) => [k, b.key + k.slice(a.key.length)])];
+    const nodes = moved.map(([k]) => this.user.get(k));
+    for (const [k] of moved) { this.user.delete(k); this.dirty.delete(k); this.deleted.delete(k); }
+    this.deleted.set(a.key, oldParts); // removed from storage with what is in it
+    node.name = b.rel[b.rel.length - 1];
+    moved.forEach(([, k], i) => { this.user.set(k, nodes[i]); this._markDirty(k); }); // pending removals stay: see _mkdirUser
+  }
+
+  /** CreateDirectoryA (the game makes replay\\ReplayTmp at the end of a match's first round). */
   mkdir(path) {
     const r = this._resolve(path);
     if (this.stat(path)) throw new VfsError('EEXIST', `already exists: ${path}`);
@@ -602,12 +632,28 @@ export class GameFs {
     this._mkdirUser([r.mount.dir, ...r.rel]);
   }
 
+  /** RemoveDirectoryA. Only an empty folder of the user area; imported folders give EACCES. */
+  rmdir(path) {
+    const r = this._resolve(path);
+    const node = this.user.get(r.key);
+    if (!node) throw new VfsError(this.gameDirs.has(r.key) ? 'EACCES' : 'ENOENT', `cannot remove ${path}`);
+    if (!node.isDir) throw new VfsError('EINVAL', `not a folder: ${path}`);
+    if (this.gameDirs.has(r.key)) throw new VfsError('EACCES', `imported folders are read-only: ${path}`);
+    for (const key of this.user.keys()) if (key.startsWith(r.key + '/')) throw new VfsError('ENOTEMPTY', `folder is not empty: ${path}`);
+    this.user.delete(r.key);
+    this.dirty.delete(r.key);
+    this.deleted.set(r.key, this._userParts(r.key, node.name));
+    this._scheduleFlush();
+  }
+
   _mkdirUser(parts) {
     for (let i = 1; i <= parts.length; i++) {
       const key = foldCase(parts.slice(0, i).join('/'));
       if (!this.user.has(key)) {
         this.user.set(key, { name: parts[i - 1], isDir: true, data: null, length: 0, mtime: Date.now() });
-        this.deleted.delete(key);
+        // A removal of an earlier folder of this name that has not reached storage yet stays
+        // pending: a flush removes first (with what the old folder still holds there, after a
+        // rename took it away) and writes after, and everything in the new folder is new.
         this._markDirty(key);
       }
     }

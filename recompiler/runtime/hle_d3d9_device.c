@@ -69,16 +69,22 @@ typedef struct Tex {
     uint32_t mem;        /* guest memory LockRect hands out: w * h * 4 bytes, top row first */
     uint32_t obj, surf;  /* the IDirect3DTexture9 object, and its level 0 surface once asked for */
     int gtex, dirty;     /* gfx texture, and whether mem changed since the last upload */
+    int rt;              /* a texture to draw into (usage 1): its gfx target; it has no mem and takes no locks */
     int locks;           /* LockRect calls not yet unlocked */
+    int filled;          /* UnlockRect calls so far: after the first, a lock is a lock again */
     unsigned ordinal;    /* 1 for the first texture created, 2 for the next... */
+    unsigned born;       /* the present count when it was created */
 } Tex;
 #define MAX_TEX 4096
 static Tex texs[MAX_TEX];
 static unsigned n_tex_created, n_tex_freed, n_locks, n_presents, n_draws;
+static unsigned n_relocks, n_relocked;       /* locks of a texture filled before, and how many textures saw one */
+static uint64_t tex_bytes, tex_bytes_peak;  /* guest memory held as texture pixels */
 
 static struct {
     uint32_t obj;            /* IDirect3DDevice9, 0 before CreateDevice */
     int w, h, bb;            /* back buffer size and its gfx target */
+    int cur, cur_w, cur_h;   /* the target draws go to: the back buffer, or a texture's (SetRenderTarget) */
     uint32_t bb_fmt, bb_surf;
     uint32_t rs[256];        /* render states */
     uint32_t tss[2][33];     /* texture stage states, two stages */
@@ -150,7 +156,7 @@ static void put_desc(uint32_t p, uint32_t fmt, uint32_t type, uint32_t usage, ui
 static uint32_t surf_GetDesc(HleCtx *c)
 {
     int ti = surf_tex(ARG(0));
-    if (ti) put_desc(ARG(1), texs[ti].fmt, D3DRTYPE_SURFACE, 0, 1, texs[ti].w, texs[ti].h);
+    if (ti) put_desc(ARG(1), texs[ti].fmt, D3DRTYPE_SURFACE, texs[ti].rt ? 1 : 0, texs[ti].rt ? 0 : 1, texs[ti].w, texs[ti].h);
     else put_desc(ARG(1), dev.bb_fmt, D3DRTYPE_SURFACE, 1 /* render target */, 0, dev.w, dev.h);
     return D3D_OK;
 }
@@ -158,6 +164,7 @@ static uint32_t surf_GetDesc(HleCtx *c)
 static uint32_t lock_tex(Tex *t, uint32_t out, uint32_t rect, uint32_t flags, const char *who)
 {
     uint32_t x = 0, y = 0;
+    if (t->rt) stopf("%s::LockRect on a texture created to be drawn into (t%u) is not implemented", who, t->ordinal);
     if (rect) {
         x = rd32(rect); y = rd32(rect + 4);
         if (x >= (uint32_t)t->w || y >= (uint32_t)t->h || rd32(rect + 8) > (uint32_t)t->w || rd32(rect + 12) > (uint32_t)t->h)
@@ -168,6 +175,7 @@ static uint32_t lock_tex(Tex *t, uint32_t out, uint32_t rect, uint32_t flags, co
     wr32(out + 4, t->mem + (y * (uint32_t)t->w + x) * 4);    /* pBits */
     t->locks++;
     n_locks++;
+    if (t->filled) { n_relocks++; if (t->filled == 1) n_relocked++; }
     tr("LockRect t%u %s flags %x", t->ordinal, rect ? "rect" : "whole", flags);
     return D3D_OK;
 }
@@ -176,6 +184,7 @@ static uint32_t unlock_tex(Tex *t, const char *who)
     if (!t->locks) stopf("%s::UnlockRect on a texture that is not locked", who);
     t->locks--;
     t->dirty = 1;
+    if (t->filled < 2) t->filled++;
     tr("UnlockRect t%u", t->ordinal);
     return D3D_OK;
 }
@@ -221,8 +230,14 @@ static uint32_t tex_release(Tex *t)
     int ti = (int)(t - texs);
     for (int s = 0; s < 2; s++)
         if (dev.tex[s] == ti) dev.tex[s] = 0; /* Direct3D holds a reference for a bound texture; the game unbinds first */
-    if (t->gtex) gfx_texture_free(t->gtex);
-    hle_heap_free(t->mem);
+    if (t->rt) {
+        if (dev.cur == t->rt) { dev.cur = dev.bb; dev.cur_w = dev.w; dev.cur_h = dev.h; }
+        gfx_target_free(t->rt); /* and with it t->gtex, the handle that samples it */
+    } else {
+        if (t->gtex) gfx_texture_free(t->gtex);
+        hle_heap_free(t->mem);
+        tex_bytes -= (uint64_t)t->w * t->h * 4;
+    }
     if (t->surf) com_free(t->surf);
     com_free(t->obj);
     memset(t, 0, sizeof *t);
@@ -242,7 +257,7 @@ static uint32_t tex_GetLevelDesc(HleCtx *c)
 {
     Tex *t = tex_of(ARG(0));
     need_level0(ARG(1), "GetLevelDesc");
-    put_desc(ARG(2), t->fmt, D3DRTYPE_SURFACE, 0, 1, t->w, t->h);
+    put_desc(ARG(2), t->fmt, D3DRTYPE_SURFACE, t->rt ? 1 : 0, t->rt ? 0 : 1, t->w, t->h);
     return D3D_OK;
 }
 static uint32_t tex_GetSurfaceLevel(HleCtx *c)
@@ -352,7 +367,7 @@ static uint32_t dev_CreateTexture(HleCtx *c)
     uint32_t w = ARG(1), h = ARG(2), levels = ARG(3), usage = ARG(4), fmt = ARG(5), pool = ARG(6), out = ARG(7);
     tr("CreateTexture %u %u levels %u usage %x format %u pool %u", w, h, levels, usage, fmt, pool);
     if (fmt != FMT_A8R8G8B8 && fmt != FMT_X8R8G8B8) stopf(DEV "::CreateTexture: format %u is not implemented (%ux%u)", fmt, w, h);
-    if (usage) stopf(DEV "::CreateTexture: usage 0x%x is not implemented (1 = a texture to draw into)", usage);
+    if (usage & ~1u) stopf(DEV "::CreateTexture: usage 0x%x is not implemented (only 1, a texture to draw into)", usage);
     if (levels != 1) stopf(DEV "::CreateTexture: %u levels asked for, one is implemented", levels);
     if (!w || !h || w > 4096 || h > 4096) stopf(DEV "::CreateTexture: size %ux%u", w, h);
     if (ARG(8)) hle_stop(DEV "::CreateTexture with a shared handle");
@@ -363,10 +378,27 @@ static uint32_t dev_CreateTexture(HleCtx *c)
     Tex *t = &texs[ti];
     memset(t, 0, sizeof *t);
     t->live = 1; t->w = (int)w; t->h = (int)h; t->fmt = fmt;
-    t->mem = hle_heap_alloc(w * h * 4, 1);
-    if (!t->mem) hle_stop(DEV "::CreateTexture: the guest heap is full");
-    t->dirty = 1;
+    if (usage) {
+        /* A texture to draw into: the game's two 640x480 ones for its F12 "Filter" mode (0x441350),
+         * where each frame is drawn into one and that one then drawn onto the back buffer. Its
+         * pixels live in the renderer only. */
+        if (fmt != FMT_X8R8G8B8) stopf(DEV "::CreateTexture: a texture to draw into of format %u is not implemented", fmt);
+        t->rt = gfx_target_new((int)w, (int)h);
+        t->gtex = gfx_target_texture(t->rt);
+    } else {
+        t->mem = hle_heap_alloc(w * h * 4, 1);
+        if (!t->mem) hle_stop(DEV "::CreateTexture: the guest heap is full");
+        t->dirty = 1;
+        tex_bytes += (uint64_t)w * h * 4;
+        if (tex_bytes > tex_bytes_peak) tex_bytes_peak = tex_bytes;
+    }
     t->ordinal = ++n_tex_created;
+    { /* MBR_TEX_STOP=N: stop when texture N is created, to see who creates it (the stop report has the stack) */
+        static long stop_at = -1;
+        if (stop_at < 0) { const char *p = getenv("MBR_TEX_STOP"); stop_at = p && *p ? atol(p) : 0; }
+        if (stop_at && (long)n_tex_created == stop_at) stopf("MBR_TEX_STOP: texture t%u (%ux%u) created", n_tex_created, w, h);
+    }
+    t->born = n_presents;
     t->obj = com_new(&cls_tex, 4);
     wr32(com_extra(t->obj), (uint32_t)ti);
     wr32(out, t->obj);
@@ -378,9 +410,17 @@ static uint32_t dev_SetRenderTarget(HleCtx *c)
 {
     uint32_t surf = ARG(2);
     if (ARG(1) != 0) stopf(DEV "::SetRenderTarget: target index %u", ARG(1));
-    if (surf != dev.bb_surf || !surf)
-        hle_stop(DEV "::SetRenderTarget to a texture is not implemented (the layer draws into the back buffer only)");
-    tr("SetRenderTarget backbuffer");
+    if (!surf) hle_stop(DEV "::SetRenderTarget(0, NULL)");
+    if (surf == dev.bb_surf) {
+        dev.cur = dev.bb; dev.cur_w = dev.w; dev.cur_h = dev.h;
+        tr("SetRenderTarget backbuffer");
+        return D3D_OK;
+    }
+    int ti = surf_tex(surf);
+    if (ti <= 0 || ti >= MAX_TEX || !texs[ti].live || texs[ti].surf != surf) stopf(DEV "::SetRenderTarget: %08x is not a surface of a live texture", surf);
+    if (!texs[ti].rt) stopf(DEV "::SetRenderTarget to texture t%u, which was not created to be drawn into", texs[ti].ordinal);
+    dev.cur = texs[ti].rt; dev.cur_w = texs[ti].w; dev.cur_h = texs[ti].h;
+    tr("SetRenderTarget t%u", texs[ti].ordinal);
     return D3D_OK;
 }
 
@@ -394,7 +434,7 @@ static uint32_t dev_Clear(HleCtx *c)
     if (flags & ~1u) stopf(DEV "::Clear: flags 0x%x (only the colour target exists, flag 1)", flags);
     if (!(flags & 1)) return D3D_OK;
     if (!count) {
-        gfx_target_clear(dev.bb, 0, 0, dev.w, dev.h, color);
+        gfx_target_clear(dev.cur, 0, 0, dev.cur_w, dev.cur_h, color);
         return D3D_OK;
     }
     for (uint32_t i = 0; i < count; i++) { /* D3DRECT: x1 y1 x2 y2 */
@@ -402,9 +442,9 @@ static uint32_t dev_Clear(HleCtx *c)
         int x1 = (int)rd32(rects + 16 * i + 8), y1 = (int)rd32(rects + 16 * i + 12);
         if (x0 < 0) x0 = 0;
         if (y0 < 0) y0 = 0;
-        if (x1 > dev.w) x1 = dev.w;
-        if (y1 > dev.h) y1 = dev.h;
-        if (x0 < x1 && y0 < y1) gfx_target_clear(dev.bb, x0, y0, x1, y1, color);
+        if (x1 > dev.cur_w) x1 = dev.cur_w;
+        if (y1 > dev.cur_h) y1 = dev.cur_h;
+        if (x0 < x1 && y0 < y1) gfx_target_clear(dev.cur, x0, y0, x1, y1, color);
     }
     return D3D_OK;
 }
@@ -467,7 +507,10 @@ static uint32_t dev_SetSamplerState(HleCtx *c)
     if (s == 1 || s == 2) {
         if (v < 1 || v > 3) stopf(DEV "::SetSamplerState: address mode %u", v);
     } else if (s == 5 || s == 6) {
-        if (v != 1 && v != 2) stopf(DEV "::SetSamplerState: filter %u (point and linear are implemented)", v);
+        /* 3, anisotropic: the game's F12 "Filter" mode draws its copy of the frame with it. The
+         * game never sets a maximum anisotropy, and at the default of 1 it is the linear filter. */
+        if (v == 3) v = 2;
+        if (v != 1 && v != 2) stopf(DEV "::SetSamplerState: filter %u (point, linear and anisotropic are implemented)", v);
     } else {
         stopf(DEV "::SetSamplerState: state %u (value 0x%x) is not implemented", s, v);
     }
@@ -497,6 +540,7 @@ static void build_state(GfxState *g)
         if (dev.tex[s]) {
             Tex *x = &texs[dev.tex[s]];
             if (x->locks) stopf(DEV ": a draw uses texture t%u while it is locked", x->ordinal);
+            if (x->rt && x->rt == dev.cur) stopf(DEV ": a draw into texture t%u samples the same texture", x->ordinal);
             if (x->dirty) tex_upload(x);
             st->tex = x->gtex;
         }
@@ -510,7 +554,7 @@ static void build_state(GfxState *g)
     g->specular_enable = dev.rs[29] != 0;
     g->dither_enable = dev.rs[26] != 0; /* the backend dithers 16-bit targets only */
     g->tfactor = dev.rs[60];
-    g->vp_x = 0; g->vp_y = 0; g->vp_w = dev.w; g->vp_h = dev.h; /* the game never sets a viewport */
+    g->vp_x = 0; g->vp_y = 0; g->vp_w = dev.cur_w; g->vp_h = dev.cur_h; /* the game never sets a viewport: the whole target */
 }
 
 static uint32_t dev_DrawIndexedPrimitiveUP(HleCtx *c)
@@ -555,7 +599,7 @@ static uint32_t dev_DrawIndexedPrimitiveUP(HleCtx *c)
                 hle_log("    line %.1f,%.1f d%08x to %.1f,%.1f d%08x\n", vbuf[ibuf[i]].x, vbuf[ibuf[i]].y, vbuf[ibuf[i]].diffuse,
                         vbuf[ibuf[i + 1]].x, vbuf[ibuf[i + 1]].y, vbuf[ibuf[i + 1]].diffuse);
     }
-    gfx_draw(dev.bb, &g, type == D3DPT_LINELIST ? GFX_LINES : GFX_TRIANGLES, vbuf, (int)nv, ibuf, (int)ni);
+    gfx_draw(dev.cur, &g, type == D3DPT_LINELIST ? GFX_LINES : GFX_TRIANGLES, vbuf, (int)nv, ibuf, (int)ni);
     n_draws++;
     return D3D_OK;
 }
@@ -656,6 +700,7 @@ uint32_t hle_d3d9_CreateDevice(HleCtx *c)
     dev.w = (int)w; dev.h = (int)h; dev.bb_fmt = fmt;
     dev.bb = gfx_target_new_fmt(dev.w, dev.h, fmt == FMT_R5G6B5 ? GFX_FMT_RGB565 : GFX_FMT_RGBA8);
     gfx_target_clear(dev.bb, 0, 0, dev.w, dev.h, 0xFF000000u);
+    dev.cur = dev.bb; dev.cur_w = dev.w; dev.cur_h = dev.h;
     state_defaults();
     /* Direct3D writes back what it chose */
     wr32(pp + 8, fmt);
@@ -694,6 +739,15 @@ void hle_gfx_stats(char *out, size_t n)
     unsigned long d, t, u;
     gfx_stats(&d, &t, &u);
     snprintf(out, n, "presents %u; textures created %u, freed %u; locks %u; draws %lu (%lu triangles) sent in %lu lots; "
-             "texture uploads %lu", n_presents, n_tex_created, n_tex_freed, n_locks, d, t, gfx_flush_count(), u);
+             "texture uploads %lu; texture pixels in guest memory %.1f MiB, peak %.1f MiB; %u textures locked again after "
+             "their first fill (%u such locks)", n_presents, n_tex_created, n_tex_freed, n_locks, d, t, gfx_flush_count(), u,
+             tex_bytes / 1048576.0, tex_bytes_peak / 1048576.0, n_relocked, n_relocks);
     if (trace_f) fflush(trace_f);
+    if (getenv("MBR_TEX_LIVE")) { /* the textures still there, oldest first: number, size, frame of creation */
+        for (unsigned o = 1; o <= n_tex_created; o++)
+            for (int i = 1; i < MAX_TEX; i++)
+                if (texs[i].live && texs[i].ordinal == o)
+                    fprintf(stderr, "  live texture t%u %dx%d%s created at present %u\n", o, texs[i].w, texs[i].h,
+                            texs[i].rt ? " (drawn into)" : "", texs[i].born);
+    }
 }

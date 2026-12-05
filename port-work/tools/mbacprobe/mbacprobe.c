@@ -33,6 +33,9 @@
  *   MBACPROBE_KEYS        comma-separated FRAME:DIK[:FRAMES]: key DIK (a DirectInput scan code,
  *                         0x31 = N) is down from frame FRAME for FRAMES frames (default 6)
  *   MBACPROBE_SOUND       1: the sound recorder (sound.log in the output folder)
+ *   MBACPROBE_WATCH       comma-separated addresses (hex) in the game's data: watch.log gets a
+ *                         line "frame value value ..." (32-bit, hex) for frame 1 and for every
+ *                         frame on which one of them has changed
  *   MBACPROBE_EPOCH       seconds since 1970 (UTC): GetSystemTimeAsFileTime and GetLocalTime,
  *                         as the game imports them, answer this moment plus 1/60 s for each
  *                         frame counted so far. That is the date a headless port run with the
@@ -87,7 +90,7 @@ void probe_log(const char *fmt, ...)
  * focused, the scripted keys are still delivered. */
 unsigned probe_frame_no;
 #define frame_no probe_frame_no
-static struct { unsigned from, n; uint8_t dik; } keys[64];
+static struct { unsigned from, n; uint8_t dik; } keys[2048];
 static int keys_n;
 static void **di8_vtbl_copy, **kbd_vtbl_copy;
 static void *orig_CreateDevice, *orig_GetDeviceState;
@@ -226,6 +229,23 @@ out:
 
 /* ---- per-frame hook ---- */
 static unsigned n_drawn;
+static uint32_t watch_addr[16], watch_last[16];
+static int watch_n;
+static FILE *watch_f;
+
+static void watch_frame(void)
+{
+    int changed = frame_no == 1;
+    for (int i = 0; i < watch_n; i++) {
+        uint32_t v = *(const uint32_t *)(uintptr_t)watch_addr[i];
+        if (v != watch_last[i]) { watch_last[i] = v; changed = 1; }
+    }
+    if (!changed || !watch_f) return;
+    fprintf(watch_f, "%u", frame_no);
+    for (int i = 0; i < watch_n; i++) fprintf(watch_f, " %08x", (unsigned)watch_last[i]);
+    fputc('\n', watch_f);
+    fflush(watch_f);
+}
 
 void __cdecl pre_frame(uint32_t ret)
 {
@@ -235,6 +255,7 @@ void __cdecl pre_frame(uint32_t ret)
     n_drawn += drawn;
     if (frame_no == 1) logf_main("first frame reached the limiter");
     if (cfg_sound) probe_sound_frame();
+    if (watch_n) watch_frame();
     if (log_frames) {
         uint16_t cw;
         __asm__ volatile("fnstcw %0" : "=m"(cw));
@@ -368,7 +389,7 @@ static unsigned env_u(const char *name, unsigned dflt)
 
 static void load_settings(void)
 {
-    static char buf[4096];
+    static char buf[32768];
     DWORD n = GetEnvironmentVariableA("MBACPROBE_OUT", out_dir, sizeof out_dir);
     if (n == 0 || n >= sizeof out_dir) strcpy(out_dir, ".\\probe_out");
     CreateDirectoryA(out_dir, NULL);
@@ -382,7 +403,7 @@ static void load_settings(void)
         for (char *t = strtok(buf, ","); t && dump_at_n < 256; t = strtok(NULL, ",")) dump_at[dump_at_n++] = (unsigned)strtoul(t, NULL, 10);
     n = GetEnvironmentVariableA("MBACPROBE_KEYS", buf, sizeof buf);
     if (n > 0 && n < sizeof buf)
-        for (char *t = strtok(buf, ","); t && keys_n < 64; t = strtok(NULL, ",")) {
+        for (char *t = strtok(buf, ","); t && keys_n < 2048; t = strtok(NULL, ",")) {
             char *e;
             keys[keys_n].from = (unsigned)strtoul(t, &e, 10);
             if (*e != ':') continue;
@@ -390,6 +411,18 @@ static void load_settings(void)
             keys[keys_n].n = *e == ':' ? (unsigned)strtoul(e + 1, NULL, 10) : 6;
             keys_n++;
         }
+    n = GetEnvironmentVariableA("MBACPROBE_WATCH", buf, sizeof buf);
+    if (n > 0 && n < sizeof buf) {
+        for (char *t = strtok(buf, ","); t && watch_n < 16; t = strtok(NULL, ",")) {
+            uint32_t a = (uint32_t)strtoul(t, NULL, 16);
+            if (a >= 0x00400000u && a + 4 <= 0x0094f000u) watch_addr[watch_n++] = a; /* inside the exe's image */
+        }
+        if (watch_n) {
+            char path[MAX_PATH];
+            snprintf(path, sizeof path, "%s\\watch.log", out_dir);
+            watch_f = fopen(path, "w");
+        }
+    }
     n = GetEnvironmentVariableA("MBACPROBE_EPOCH", buf, sizeof buf);
     if (n > 0 && n < sizeof buf) { cfg_epoch = strtoull(buf, NULL, 10); have_epoch = cfg_epoch != 0; }
 }

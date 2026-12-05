@@ -1,0 +1,21 @@
+# A step back inside character select (README, "Memory in a long session"): VERSUS, VS PLAYER,
+# both players choose a character and a colour, and at frame 2300 player 1 presses M on the
+# handicap panel, which takes the game back to choosing characters. The game then loads the
+# panel's five pictures again without letting go of the five it had. Watch the pointers with
+# MBR_WATCH=0x4e7ed8:4,0x4e7edc:4,0x4e7ee0:4,0x4e7ee4:4,0x4e7ee8:4,0x4e7eec:4 (the port) or
+# MBACPROBE_WATCH=4e7ed8,4e7edc,4e7ee0,4e7ee4,4e7ee8,4e7eec (the real game).
+1300 press N 6
+1500 press DOWN 6
+1600 press N 6
+1700 press N 6
+1900 press N 6
+1950 press Z 6
+2100 press N 6
+2150 press Z 6
+2300 press M 6
+2400 press N 6
+2500 press M 6
+2600 press N 6
+2700 press X 6
+2800 press Z 6
+2900 press X 6

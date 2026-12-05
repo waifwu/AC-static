@@ -20,19 +20,20 @@ No game file, generated code, screenshot or sound is ever committed (`.gitignore
 | `recompiler/runtime/` | The C runtime the lifted code runs on: memory, x87, the Windows calls, graphics, sound, input. |
 | `recompiler/runtime/game.h` | Every address and name that belongs to this particular exe. |
 | `recompiler/tests/` | Instruction-level tests of the lifter against real x86 under Wine. `tests/audio/` asks Wine's DirectSound three questions the sound layer had to answer; `tests/input/` holds the key scripts of the input checks. |
-| `recompiler/tools/` | Run and comparison scripts. `d3d_trace.py`, `frame_compare.py`, `refused_reach.py`, `sound_compare.py`, `sound_check.py`, `input_check.sh`, `movie_audio.py`, `web_check.sh` and `pictures_equal.py` are this project's, and `webrun.mjs` (the browser test harness) is adapted to it; the rest is as copied from ReACT (see "Not adapted yet"). |
+| `recompiler/tools/` | Run and comparison scripts. `d3d_trace.py`, `frame_compare.py`, `refused_reach.py`, `sound_compare.py`, `sound_check.py`, `input_check.sh`, `movie_audio.py`, `web_check.sh`, `pictures_equal.py`, `files_equal.py`, `soak.sh`, `soak_gen.py`, `probe_keys.py` and `keys_moved.py` are this project's, and `webrun.mjs` (the browser test harness) is adapted to it; the rest is as copied from ReACT (see "Not adapted yet"). |
 | `web/` | The browser side: the import page, the game page, the file-access library and their tests (see "The browser build" and `web/README.md`). |
 | `port-work/` | The reference run of the real game under Wine: `run_reference.sh` (its header is the log of what works) and `tools/`, among them `mbacprobe`, which takes frame pictures of the real game, presses keys in it and records what it does with DirectSound. |
 | `docs/from-react/` | ReACT's plan and progress notes, kept because code comments cite them, and some of its source files kept as models (`hle_fast.c`, `hle_ddraw.c`, its MP3 test and its sound check). `docs/from-react/web/` holds the parts of ReACT's site that are tied to that game: its settings and controls pages, their libraries and tests, its web notes. They describe ReACT. |
 
-## Where it stands (2026-12-04)
+## Where it stands (2026-12-05)
 
 - **Reference run:** `MBAC_DIR=MBACPC_EN port-work/run_reference.sh` runs the real game at 60 fps under the Game Porting Toolkit's Wine, silent and without the opening movie.
 - **Lifter:** `make gen` lifts 2,312 functions covering 93.90 % of the code bytes. 9,988 instructions are refused and become traps that stop the run; `make refused` shows that none of them can be reached on the CPU the runtime reports (see "Refused instructions").
 - **Lifter tests:** `make -C tests` passes (11,893 snippets). Its coverage check against the exe's instruction inventory is skipped: the test scripts still look for ReACT's `mbr.exe`.
 - **Native build:** `make build` links `out/mbac_native`. Run headless, it goes through the start-up, the warning screen, the logo, the title and its menu, and the demonstration matches and ranking screen the game shows when left alone, and round again: 24,000 frames without a stop. Pictures come from the game's Direct3D 9 calls, drawn with OpenGL (see "Graphics"), and of the 321 frames of the real game compared, 311 are the same in every pixel, 7 differ by one colour level in a few pixels, and the other three are accounted for (see "Against the real game's pictures"). Of the 160 imports, 146 have an implementation and 14 do not; none of the 14 is reached.
 - **Sound, keys, controllers and the opening movie work** (see "Sound, input and the opening movie"). With sound on, the 24,000 frames run without a stop. Everything the game does with DirectSound in a demonstration match and on the way from the title into an arcade match is the same as the real game's, call for call and byte for byte. Keys and virtual controllers steer the menus and a two-player match, and give the same frames as each other. The movie's sound and pictures are those ffmpeg decodes from the file. The whole of it together runs in real time with the window hidden. Nobody has listened to it yet: no run has sent sound to the Mac's speakers, and none has had a physical controller.
-- **The browser build runs and matches the native build** (see "The browser build"). `make wasm` compiles the same C with Emscripten; the import page stores the game's files in the browser and the game page runs it. In headless Chrome the same unattended runs give the same game data every frame, the same sound and the same pictures as the native build: the demonstration matches, a two-player match by keys and by controllers, the menus into an arcade match, the opening movie, and a first start with no settings files. The first two were also run in headless Firefox, with the same result. In real time it holds 59 frames a second with the sound path running. Nobody has seen or heard it in a browser window yet: every browser run so far was headless and muted.
+- **The browser build runs and matches the native build** (see "The browser build"). `make wasm` compiles the same C with Emscripten; the import page stores the game's files in the browser and the game page runs it. In headless Chrome the same unattended runs give the same game data every frame, the same sound and the same pictures as the native build: the demonstration matches, a two-player match by keys and by controllers, the menus into an arcade match, the opening movie, and a first start with no settings files. The first two were also run in headless Firefox, with the same result. In real time it holds 59 frames a second with the sound path running. Every checked browser run was headless and muted; on 2026-12-04 the page was also opened in a visible browser pane to be played, where it ran at 60 frames a second, and nothing was recorded about how it looked or sounded.
+- **Whole matches, every mode and every menu run** (see "Played through"). Scripted and headless: a two-player match to its end, the same match saved as a replay and played back, VS CPU, Tag Battle, Team Battle, 60,000 frames of Arcade through five opponents, a defeat and a Continue, Survival, Practice, Options, the pause menu, the F12 "Filter" mode and EXIT GAME. On top of that, 88 runs with keys pressed at random, 4.5 million frames in all (21 hours of play at 60 a second). Before this a match could not get past its first round: the game saves each round for a replay, and four file calls on that path had no implementation. Those, drawing into a texture (F12), a pause key the browser lets through, the Replay folder in the browser's storage and room for a four-character match were added. The scripted runs give the same data, sound, pictures and written files in the browser as natively. Against the real game: 1,250 frames of a two-player match with keys, and a practice match with F12, have the real game's sound calls throughout and its pictures (61 of 64 the same in every pixel, the other three different in at most 38 pixels), and on the step back on character select the real game replaces its five picture pointers as the port does (what that costs it in memory was not measured). Matches to their end, replays and the other modes have not been compared with it.
 
 ```bash
 cd recompiler
@@ -56,7 +57,7 @@ MBR_HEADLESS=1 MBR_EPOCH=1165190400 MBR_GAME_DIR=../port-work/prefix/drive_c/Gam
 
 `MBR_EPOCH` pins the date. The game seeds its random numbers from it, and with it two runs are the same frame for frame (checked over 9,000 frames by hashing the game's data each frame). Without `MBR_HEADLESS` a window opens, sound plays, the game is offered two controllers, and the run is paced in real time. That exact run has not been made since sound and input work. What has: the same run with the window hidden and the sound mixed but not sent to a device (`MBR_HEADLESS=1 MBR_PACE=1 MBR_SOUND=1 MBR_SOUND_OUT=0 MBR_PADS=2 MBR_MOVIE=play`), through the movie and the menus into a two-player match; and, before sound and input worked, a run in a window with `MBR_SOUND=0 MBR_PADS=0` (tried with `MBR_HOST_FULLSCREEN=0` as well, which keeps the window a window): 4,200 frames, through the opening movie to the title. `MBR_CANVAS_AT=frames` writes what the window is handed on those frames, at the window's own size (`canvas_NNNNNN.png` in the `MBR_OUT` folder): for the four game frames tried it is the back buffer with every pixel doubled, and for the two during the movie it is the movie's picture.
 
-The port only reads the game folder. What the game writes goes to `recompiler/out/run/overlay/`: so far `app.cfg`, `cfg.cfg` and `_Ranking.dat`. The game folder's own copies kept their earlier modification times through all of these runs. A later run reads the overlay's copies, so a test that wants a known state deletes the overlay folder first.
+The port only reads the game folder. What the game writes goes to `recompiler/out/run/overlay/`: `app.cfg`, `cfg.cfg`, `_Ranking.dat`, and under `replay/` the rounds of the last match (`ReplayTmp/00.rpd`, ...) and saved replays (`Versus00/` with its `_Header.ini`). Folders the game makes, removes or renames are the overlay's too; the game folder's own are refused. The game folder's own copies kept their earlier modification times through all of these runs. A later run reads the overlay's copies, so a test that wants a known state deletes the overlay folder first.
 
 ## Refused instructions
 
@@ -135,12 +136,13 @@ Not verified:
 
 ## Graphics
 
-The game's use of Direct3D 9 is small, and close to what ReACT's Direct3D 7 use was, so the device (`runtime/hle_d3d9_device.c`) is a thin layer over the OpenGL backend that came with the copy (`runtime/gfx_gl.c`, unchanged):
+The game's use of Direct3D 9 is small, and close to what ReACT's Direct3D 7 use was, so the device (`runtime/hle_d3d9_device.c`) is a thin layer over the OpenGL backend that came with the copy (`runtime/gfx_gl.c`, unchanged but for a texture handle onto a target's picture, which the F12 mode needs):
 
 - one vertex format (0x2c4: screen position, two colours, two texture coordinates), which is the backend's own vertex;
 - indexed triangle lists and line lists, passed by pointer (`DrawIndexedPrimitiveUP`);
-- 32-bit textures filled through `LockRect`, uploaded when they changed. The pixels of every texture stay in the game's memory, as Direct3D's managed pool keeps them: the large-block area, which runs from 0x03000000 to 0x16000000 (304 MiB), had reached 0x11d00000 after 12,000 frames and 0x126d0000 after 24,000, with 117 blocks live at both points (1,476 textures created by then and 1,363 freed). So it does not grow without end left alone, but 57 MiB is all the room left, and what a played match or the other modes need is not known. A run that needs more stops by name in `CreateTexture`;
-- 16 render states, 7 texture stage states and 4 sampler states, whose numbers and values are the same in Direct3D 9 as in Direct3D 7;
+- 32-bit textures filled through `LockRect`, uploaded when they changed. The pixels of every texture stay in the game's memory, as Direct3D's managed pool keeps them, and they are nearly all the memory the game uses: 115 to 152 MiB in a match of two characters, up to 288 MiB seen with four (see "Memory in a long session"). A run that needs more than there is stops by name;
+- 16 render states, 7 texture stage states and 4 sampler states, whose numbers and values are the same in Direct3D 9 as in Direct3D 7. One value is new: the anisotropic filter (3), which the game sets for its F12 mode and which is drawn as the linear filter (with the one sample Direct3D takes by default the two should be the same, and the real game's F12 pictures under Wine are the port's: see "Against the real game");
+- textures to draw into (`CreateTexture` with usage 1, `SetRenderTarget`), for the F12 mode below;
 - a 640×480 back buffer, 32-bit in a window and 16-bit (R5G6B5, dithered) in the 16-bit full-screen mode.
 
 Anything else stops the run by name: a method without an implementation, a state number never seen, a format or usage not handled, a draw with depth test or culling on. Nothing is answered with an error code, because the game's texture wrapper (0x40dd73) takes any failure except "out of memory" as "no texture" and draws on without it.
@@ -157,9 +159,11 @@ The Wine trace ends at the title screen, before any line list; what comes after 
 
 Not implemented, and what reaches it:
 
-- **Drawing into a texture** (`CreateTexture` with usage 1, `SetRenderTarget` to a texture). The main loop has two such paths. One starts when F12 is pressed (0x441367), for a full-screen effect that was not looked at further; pressing F12 stops the run by name. The other needs a texture at 0x93320c, and no code was found that sets it.
+- **Locking a texture that is drawn into**, and drawing with such a texture while it is the target: both stop by name, and the game does neither. Of the main loop's two paths that draw into a texture, the F12 one is implemented (below); the other needs a texture at 0x93320c, and no code was found that sets it.
 - **`Reset`**, which the game calls when the device is lost, and the device's own `Release` at exit, which has not run.
 - **The opening movie in Direct3D.** The game does not call `Present` while its movie plays (35 s: frames 900 to 3,000 of a headless run), so the movie is not this layer's business: the movie layer puts its own picture in the window (see "Sound, input and the opening movie").
+
+**F12, the "Filter" mode** (0x441350). F12 makes two 640×480 textures to draw into (if either cannot be made the game frees both and carries on) and adds " Filter" to the title bar. From then on each frame is drawn into the first texture, and that texture is drawn onto the back buffer as one 640×480 quad with the smoothing filter, which softens the picture by half a pixel. F12 again frees the textures. In a practice match the mode changes about 209,000 of the 307,200 pixels, by 3.4 colour levels on average and 169 at most, and with it off again the pictures are those of a run that never pressed F12. Natively and in both browsers the 198 pictures of `tests/input/filter_f12.txt` are the same in every pixel. The real game's pictures in this mode (under Wine) are the port's in every pixel, 7 of 7 compared (see "Against the real game" in "Played through").
 
 `Present` shows the back buffer without waiting for the display (`runtime/host_sdl.c` sets the swap interval to 0); the wait for a frame is the frame hook's.
 
@@ -190,7 +194,7 @@ What was compared: 321 frames of the real game, every frame from 895 to 1,010 an
 
 Because of those three frames the command above ends in `RESULT: DIFFERENCES`; what to look for is that the list stays these three.
 
-What this does not cover: the second demonstration match and the ranking screen; the 16-bit and full-screen modes; a played match beyond its first seconds. The menus, character select and the start of an arcade match were compared later, with keys (see "Input"), and the movie with ffmpeg (see "The opening movie"). And the reference is the real game under Wine, whose Direct3D ends in OpenGL on the same graphics chip as the port's, so "the same pixels" says the two agree, not what a Windows machine's Direct3D would draw.
+What this does not cover: the second demonstration match and the ranking screen; the 16-bit and full-screen modes; a played match beyond its first seconds (1,250 frames of a two-player match and a practice match were compared later: see "Against the real game" in "Played through"). The menus, character select and the start of an arcade match were compared later, with keys (see "Input"), and the movie with ffmpeg (see "The opening movie"). And the reference is the real game under Wine, whose Direct3D ends in OpenGL on the same graphics chip as the port's, so "the same pixels" says the two agree, not what a Windows machine's Direct3D would draw.
 
 ## Sound, input and the opening movie
 
@@ -263,14 +267,16 @@ Not verified: what the real game shows around the movie (its first and last fram
 What differs from the native build is the host side only:
 
 - **Files** come from the browser's private storage (OPFS). The import page (`web/index.html`) copies eleven files there and checks them: `mbacPC.exe` by size and hash (any other exe is useless), the eight archives and the movie by size, with a hash that only warns, and `comap.dat` by size alone, since it differs from install to install. They are stored whole, 1,227,808,722 bytes. The game's own `cfg.cfg`, `app.cfg` and `_Ranking.dat` are not imported: it writes them itself, into a separate area of the storage that survives from one start to the next.
-- **Memory** is one fixed block of 480 MiB: the guest's address space up to 0x1A000000, used as it is, and 64 MiB for the host.
+- **Memory** is one fixed block of 608 MiB: the guest's address space up to 0x22000000, used as it is, and 64 MiB for the host. It was 480 MiB until a Tag Battle needed more (see "Memory in a long session").
+- **Folders** the game makes, removes and renames (its replay folders) are kept in the same storage area as the files it writes. That area starts with an empty `Replay` folder, as the installed game has one and expects it.
+- **Enter pauses.** The game opens its pause menu, and in Practice its practice menu, on F5 and on nothing else, and F5 reloads a browser page. The page hands the game F5 when Enter is pressed (the game does not read Enter itself). F11 and F12 stay the browser's, so the F12 mode cannot be reached from the page.
 - **Pictures** go to a WebGL2 canvas, **sound** to an AudioWorklet, **keys** come from keyboard events and **controllers** from the Gamepad API.
 
 ```bash
 cd recompiler
 make wasm -j8
 node tools/webrun.mjs import --headless    # the game files into the test browser's storage, once per browser
-tools/web_check.sh                         # six runs, native against browser (about two minutes)
+tools/web_check.sh                         # ten runs, native against browser (about eight minutes)
 node ../web/tools/serve.mjs                # the site at http://localhost:8662/ : import page, then play.html
 ```
 
@@ -278,7 +284,7 @@ node ../web/tools/serve.mjs                # the site at http://localhost:8662/ 
 
 ### Against the native build
 
-`tools/web_check.sh` makes the same unattended run in both builds, date pinned, sound mixed and captured but not played, and compares them. The numbers below are headless Chrome 159 with the stack-switching build:
+`tools/web_check.sh` makes the same unattended run in both builds, date pinned, sound mixed and captured but not played, and compares them, and the files the game wrote in each (settings, records, replays). The numbers below are headless Chrome 159 with the stack-switching build:
 
 | Run | Frames | Game data, every frame | Sound log and captured sound | Pictures |
 |---|---|---|---|---|
@@ -288,16 +294,23 @@ node ../web/tools/serve.mjs                # the site at http://localhost:8662/ 
 | `menu`: `tests/input/menu_arcade.txt`, into an arcade match | 3,200 | the same | the same | 175 of 200; the other 25 differ by one colour level in at most 62 pixels |
 | `movie`: the opening movie decoded and played | 3,300 | the same | the same, the movie's sound included | 207 of 207, and 5 of 5 movie pictures |
 | `first`: no `cfg.cfg`, `app.cfg` or `_Ranking.dat` | 3,000 | the same | the same | 140 of 140 |
+| `versus`: `tests/input/versus_full.txt`, a two-player match to its end | 9,000 | the same | the same (1,973 log lines) | 248 of 250; 2 differ by at most two levels in 5 pixels |
+| `replay`: `tests/input/replay.txt`, that match saved and played back | 17,500 | the same | the same (3,703 log lines) | 245 of 252; 7 differ by at most two levels in 41 pixels |
+| `filter`: `tests/input/filter_f12.txt`, the F12 mode on, off, on | 4,300 | the same | the same | 198 of 198 |
+| `tag`: `tests/input/tag_battle.txt`, four characters | 9,000 | the same | the same | 230 of 246; 16 differ by at most two levels in 8 pixels |
+
+The files written are the same in every run, byte for byte: the three settings files, and in `versus` the two rounds in `replay/ReplayTmp`, in `replay` the saved `replay/Versus00` with its two rounds and `_Header.ini`.
 
 "Game data" is `frames.log`: hashes of the exe's data section in 256 KB pieces, taken every frame. The one-level differences in `menu` are blending done by two graphics back ends (OpenGL natively, WebGL on Metal in the browser); the game's data is the same in those frames.
 
 Also run:
 
-- **The Asyncify build** in Chrome, and **Firefox 161** (headless, stack-switching build): `demo` and `keys` pass in both.
+- **The Asyncify build** in Chrome: `demo` and `keys` on the earlier memory size, `versus`, `replay` and `tag` on this one. **Firefox 161** (headless, stack-switching build): `demo` earlier, and `keys`, `versus`, `replay`, `filter` and `tag` on this one. All pass. One Firefox left running by the harness after a run kept the next two from starting; they passed when run again.
+- **The run that needs the most memory** (`tools/web_check.sh memory`, not in the default list: 93,500 frames of random keys, seed 81 of the soak, about twenty minutes): the same game data in all 93,500 frames, the same sound log (20,184 lines; the sound was not captured), 249 of 249 pictures and the same six files written. This is the run that fills the first large-block range and goes on into the second; in the browser 346 MiB of the guest space held something, up to address 0x1A6E0000.
 - **Controllers through the Gamepad API.** The inputs of `pads` given as injected Gamepad API states (`webrun.mjs --pads`, two standard-layout pads) give the same data in all 4,210 frames, the same 243 pictures and the same sound log as the scripted controllers.
 - **What the canvas shows.** The pictures above are the game's back buffer read back. The canvas itself, captured by the page at three frames and at five movie positions, is the same in every pixel, the right way up and opaque. With sharp scaling at twice the size it equals the back buffer enlarged two times; at the page's default size (692x519 in the test window) one picture was looked at and is right.
 - **24,000 frames** unattended with sound, without a stop.
-- **The site's own tests**: `node --test web/tests/node` (52 tests) and `node web/tests/run-browser.mjs chrome firefox` (19 tests of the import and the file access on real browser storage, with invented files) pass.
+- **The site's own tests**: `node --test web/tests/node` (54 tests) and `node web/tests/run-browser.mjs chrome firefox` (23 tests of the import and the file access on real browser storage, with invented files) pass.
 
 ### The pages as a player gets them
 
@@ -306,21 +319,141 @@ Unattended runs skip what a player's page does, so `webrun.mjs --player` loads t
 - **Nothing set at all.** One run was given only an exit frame: today's date, the opening movie played, the page's default size and scaling, sound path on. It ran its 3,400 frames at 59.1 a second, and the canvas showed the movie at frame 1500 and the title at frame 3350.
 - **First start.** With nothing but the imported files, the game starts windowed in 32-bit colour and writes its three files. A second run finds them in the browser's storage.
 - **Keys.** Real keyboard events (dispatched by the page at given frames) take the game from the title through the menus into an arcade match, as the script does in the unattended run. The opponent it met was another one; why was not traced.
+- **Enter** opens the pause menu: in a practice match reached by real key events, Enter put up the PRACTICE MENU and the next arrow key moved its mark (two canvas captures).
 - **Esc** ends the game: it calls `ExitProcess(1)`. The page then says the game has ended and how to start it again. That the real game does the same was not checked.
 - **Registration.** See "Registration": the page asks for two letters when the check fails. With the right letters in the browser's storage the game starts; with none it stops at the check and the page puts up its form (the run reports the form as displayed). Typing into the form and saving was not exercised.
 - **Real time.** Through the movie and the menus into a two-player match, 5,859 frames took 99.2 s (59.1 a second; frame intervals averaged 16.76 ms), with five frames longer than 40 ms (at frames 2999, 3832, 4656, 4990 and 5161; the longest 144 ms). The first is where the movie ends; what the others coincide with was not looked at. The sound path ran throughout: 33,200 blocks played with no underrun; 4,879 of 9.8 million samples were dropped by the worklet, which was not looked into. Headless Chrome has no display to keep step with, so these figures say that the build is fast enough, not how it looks on a screen.
 
-Memory in these runs: of the 416 MiB guest space, at most 273 MiB held anything. The heap's parts peaked at 13 of 32 MiB (small blocks), 237 of 304 MiB (large blocks) and 29 of 48 MiB (sound buffers and file views), all in the demonstration matches. The sizes of those parts came with the copy and were measured for ReACT; this game fits them in everything run so far, and a run that did not would stop by name.
+Memory in the ten runs: of the 544 MiB guest space, at most 270 MiB held anything (`demo`; 268 MiB in `tag`, 200 MiB in a two-character match). Those runs stay inside the first large-block range; the one that goes beyond it is `memory`, above and in "Memory in a long session".
 
 The first frame appears about one second after the page's script starts (Chrome, files already imported).
 
 ### Not adapted, not verified
 
 - **No settings or controls page.** ReACT's were tied to its settings files and are in `docs/from-react/web/`. The page uses its defaults (picture fitted to the window with sharp scaling, sound on) and the game's own keys; the game's options are those on its own OPTIONS screen. The page's URL parameters still work (`web/play.js`).
-- **Nobody has looked at it or heard it.** Every browser run was headless and muted, by choice. A visible window, sound from the speakers, a person's own key presses, a physical controller, full screen (`web/lib/fullscreen.js`, whose own test was not run here) and the import through the folder picker by hand are all untried.
+- **Nobody has checked how it looks or sounds.** Every checked browser run was headless and muted, by choice; the one time it was opened in a visible pane to be played, nothing was written down. A visible window, sound from the speakers, a person's own key presses, a physical controller, full screen (`web/lib/fullscreen.js`, whose own test was not run here) and the import through the folder picker by hand are all untried.
 - **Safari and phones** were not run, nor a screen with two device pixels per CSS pixel (the test browsers have one).
 - **Hosting.** The site expects the build under `build/`, which `web/tools/serve.mjs` maps to `recompiler/out/web/`. Nothing is packaged for a static host, and nothing was deployed.
 - **The frame wait in a visible window** (waiting for the display, as against a timer) has only run headless.
+
+## Played through
+
+Up to here the port had run what the game shows when left alone, the ways into a match and a few seconds of one. This part plays it: whole matches in every mode, every menu, and long runs with keys pressed at random. All of it ran natively and headless with the sound mixed but not played; four of the scripted runs then ran in the browser as well (the last four rows of the table in "Against the native build"). Two short matches and the step back on character select were then compared with the real game: see the end of this section.
+
+### Scripted runs
+
+| Run | What happens | Frames |
+|---|---|---|
+| `tests/input/versus_full.txt` | VS PLAYER: player 1 wins both rounds, the win pose, the results menu, back to character select | 9,000 |
+| `tests/input/replay.txt` | the same match, "Save Replay" in the results menu, then REPLAY in the VERSUS menu and the saved match played to its end | 17,500 |
+| `tests/input/tag_battle.txt` | TAG BATTLE: four characters on screen, to the end of the match and back | 9,000 |
+| the same keys with one or four DOWN presses in the VERSUS menu | VS CPU and TEAM BATTLE: a match each, to the end and back | 14,000 each |
+| `tests/input/menu_arcade.txt`, then player 1 attacking until the end | ARCADE: five opponents on five stages, a lost match, the Continue screen, and on | 60,000 |
+| `tests/input/filter_f12.txt` | PRACTICE, with F12 on, off and on again | 4,300 |
+| keys into SURVIVAL, PRACTICE with its F5 menu, OPTIONS and EXIT GAME | each opened and looked at in a frame dump; EXIT GAME ends with `ExitProcess(1)` | 3,000 to 4,300 each |
+
+The pictures of each were looked at as contact sheets of frame dumps. The saved replay is listed with its date and plays back to the same end as the match it was saved from: PERFECT with 61 on the clock, 4 hits, 414 damage, WINNER PLAYER 1. Of the function keys, only F5 (the pause menu, in Practice the practice menu) and F12 do anything; F1 to F4 and F6 to F11 change no picture in a practice match.
+
+A match's timing depends on the sound: the win pose waits for a voice to finish, so with `MBR_SOUND=0` everything after the first K.O. comes earlier. The scripts press keys at fixed frames and are for `MBR_SOUND=1`.
+
+### Random keys
+
+`tools/soak.sh FRAMES SEED...` makes one run per seed with both players' keys and F5 pressed at random (`tools/soak_gen.py`), a date of its own for each, starting in ARCADE, VERSUS, SURVIVAL, PRACTICE or OPTIONS by the seed. A run ends at its last frame or when the keys happen to choose EXIT GAME; anything else is a stop.
+
+| Batch | Runs | Frames | Stops |
+|---|---|---|---|
+| 1 | 8 | 140,470 | one: `RemoveDirectoryA` had no implementation |
+| 2, after that fix | 23 | 1,424,441 | one: `MoveFileA` had none |
+| 3, after the fixes below except the memory | 32 | 1,823,564 | one: out of memory while a Tag Battle loaded |
+| 4, on the present build | 16 | 865,828 | none |
+| 5, the same build with F12 among the keys (`SOAK_OPTS=--f12`) | 9 | 270,657 | none |
+
+Of the 79 runs of the first four batches, 22 reached their last frame (100,000 for most) and 51 ended early because the keys chose EXIT GAME, which the game answers with `ExitProcess(1)`. Three more runs of batch 2 report the same call but were cut from outside, when that batch was stopped by hand (a fourth left no report and is not counted); none ran into the 1,500 s limit a run was given. In dumps taken every 1,500 frames they show arcade and versus matches with many characters and stages, lost matches and the Continue countdown, story text, the pause menu and the command list, tag and team matches, and the menus in between.
+
+Two runs with the same seed are the same: the seed that ran out of memory did so twice at the same frame with the same count of calls (1,411,833,499), and three more runs of it had the same game data in every one of the 90,000 frames compared.
+
+### What it found
+
+All of these are fixed, and the scripted runs above are the check for each.
+
+- **A match could not get past its first round.** At the end of a round the game writes it to `.\replay\ReplayTmp\NN.rpd`, making the folder first; before the next match it empties and removes the folder; "Save Replay" renames it to `.\replay\Versus00` (through the C runtime's `rename`) and writes `_Header.ini` into it with `WritePrivateProfileStringA`. `CreateDirectoryA`, `RemoveDirectoryA`, `MoveFileA` and `WritePrivateProfileStringA` had no implementation (`runtime/hle_kernel32.c`, with the folder work in `runtime/hle_file_posix.c` and `hle_file_web.c`). The `.ini` writer puts sections and keys in the order they are first written, with CR LF line ends; the game reads the file back with its own parser. The file was not compared with one the real game writes.
+- **File dates follow the pinned date.** The replay list shows a saved replay's date. With `MBR_EPOCH` set, every file date the game is told is that moment, so two runs show the same list.
+- **The browser's storage had no `Replay` folder**, could not rename a folder, and gave files no dates (`web/lib/vfs.js`). A unit test for the rename then found that a folder made again under the old name, before the storage was written, kept the old folder's files in the storage: after a saved replay, the next match's `ReplayTmp` would have come back after a reload with rounds of the match before. Fixed: removals reach the storage first, then what is new.
+- **No pause key in the browser** (see "The browser build": Enter).
+- **F12 stopped the run** (see "Graphics").
+- **A Tag Battle ran out of memory**: next.
+
+### Memory in a long session
+
+Texture pixels are nearly all of the memory the game asks for, and it asks at load: a match's textures are all made while it loads, none while it is played (the game then fills them again and again, several locks a frame). Measured with the count the run report now prints ("texture pixels in guest memory"):
+
+- **Two characters.** One short match for each of the 23 characters of the select screen against the same opponent: 115 to 152 MiB while the match runs, 17 MiB more for a moment while it loads.
+- **Four characters.** The soak run that stopped was loading another tag match with 279 MiB of texture pixels held and the 304 MiB range for large blocks full. The game's wrapper would have retried for a second and then drawn without the texture; the port stops by name instead, as it does for everything it cannot do right.
+- **What a step back costs.** 55 of those 279 MiB were not in use. On character select the game loads five pictures for the handicap panel (`.\grp\c_sel\Handicap\...`, 5 MiB as textures) in a routine (0x4044a0) that is meant to run once: it returns at once if a sixth picture, `.\grp\c_sel\st_sel.bmp`, is already loaded. That picture never loads (its pointer at 0x4e7ed8 stays 0 in every run it was watched in: the soak seed for 14,500 frames, and the versus, Tag Battle and Arcade runs), so the routine loads the five again each time it is called. Leaving character select frees them (0x404550). But a step back inside it, such as M on the handicap panel (`tests/input/select_back.txt`), sets the screen up again (0x40a5d0) without leaving, and the five loaded before are then held for good. The lookup of the file is the game's own code reading its own archives, with no call to the system that the port could answer differently; so this is taken to be the game's own behaviour with these files, and the real game's pointers do go the same way (see "Against the real game" below).
+
+What was done: a second range for large blocks, 128 MiB at 0x1A000000 to 0x22000000, used only when the first is full (`runtime/layout.h`). It lies above everything else, so no address of a run that fitted before has moved: a whole two-player match gives the same data hashes before and after. The browser's memory block grew from 480 to 608 MiB for it. The seed that stopped now runs its 100,000 frames, with at most 288 MiB of texture pixels held and 7 MiB of the new range used, and its first 93,500 frames, past the point where it stopped, are the same in the browser as natively.
+
+What is not known: the most a match of the four largest characters needs. From the measurements above it should be about 320 MiB in large blocks, which fits the 432 MiB there are now, but no run chose those four. And the room is not endless: each step back on character select takes 5 MiB until the game is closed, so a long enough session of them ends with the stop by name. In a two-character session that is some fifty steps back; play without a step back was seen to lose nothing in three runs: a two-player match and the return to character select, a Tag Battle and its return, and the five matches of the Arcade run. Several versus matches in a row were not watched for it.
+
+`MBR_TEX_LIVE=1` lists the textures alive at the end of a run with the frame they were made on, `MBR_TEX_STOP=N` stops when texture N is made, to see who makes it, and `MBR_STACK_DEEP=1` makes the stop report look further up the stack.
+
+### Against the real game
+
+Four runs of the real game under Wine were made on 2026-12-05 with the probe (`port-work/tools/mbacprobe`, which for this got a log of chosen addresses, `MBACPROBE_WATCH`; `tools/probe_keys.py` turns a port input script into the probe's key list). Each puts the game's window on the screen for about a minute and a half:
+
+```bash
+cd port-work
+K() { python3 ../recompiler/tools/probe_keys.py ../recompiler/tests/input/$1; }
+# the step back on character select, with the six picture pointers logged (watch.log)
+MBACPROBE_SOUND=1 MBACPROBE_EPOCH=1165190500 MBACPROBE_EXIT_AT=3110 MBACPROBE_KEYS=$(K select_back.txt) \
+  MBACPROBE_WATCH=4e7ed8,4e7edc,4e7ee0,4e7ee4,4e7ee8,4e7eec tools/probe_run.sh runs/p8_back 150
+# a two-player match with keys, twice the same (runs/p8_repeat1 and runs/p8_repeat2)
+MBACPROBE_SOUND=1 MBACPROBE_EPOCH=1165190500 MBACPROBE_EXIT_AT=4212 MBACPROBE_KEYS=$(K versus_keys.txt) \
+  MBACPROBE_DUMP_AT=$(seq -s, 2600 50 4200) tools/probe_run.sh runs/p8_repeat1 170
+# a practice match with F12 on, off and on again
+MBACPROBE_SOUND=1 MBACPROBE_EPOCH=1165190500 MBACPROBE_EXIT_AT=4302 MBACPROBE_KEYS=$(K filter_f12.txt) \
+  MBACPROBE_DUMP_AT=3400,3500,3590,3650,3700,3790,3850,3900,3990,4050,4100,4200,4290 tools/probe_run.sh runs/p8_filter 170
+```
+
+- **The step back is the game's own.** The real game's six pointers go the way the port's do, one frame later: 0x4e7ed8 (`st_sel.bmp`) stays 0 throughout; the five others are set at frame 1,733 (the port: 1,732), replaced by five new ones at 2,302 (2,301), which is the step back, with no frame at which they are 0 in between (the log takes them once a frame), and cleared at 2,732 (2,731) when character select is left. So the real game also loads the five pictures a second time over the ones it has. That it never frees the first five was not measured there (the probe does not count the game's memory); it follows from the same code having run. The run's three pictures are the port's: the two on character select are those of the port one frame earlier but for 6 and 24 pixels one colour level off, the third the same in every pixel. Its sound calls are the port's too (78 buffers, 86 writes, every play, stop, rewind and end), with one thing out of step: the music's fade-out on leaving character select. Both sides step the volume through the same values, the port one step a frame, the real game a little faster and five steps at once on the frame where it stalled for 0.1 s; it got through 388 steps by the end of the run and the port through the first 377 of them. So that fade goes by the clock in the real game. Not traced further; a headless port run's clock advances by exactly one frame a frame.
+- **The real game does not repeat itself across a load.** The two identical runs agree up to the load before the match and not after it: the load ended at frame 2,906 in one and 2,917 in the other, 11 frames apart, so every key after it came 11 frames earlier in the second run's match. Of the 33 pictures taken in both, the 7 before the match are the same and the 26 in it are not. Keys given by frame number therefore cannot follow a port run past a load.
+- **A port run can follow the real game, though.** `tools/sound_compare.py` on a real run and a port run of the same script prints how many frames apart the two are before and after the load (1 before; 16 after in the first run, 27 in the second: the load took the real game 15 and 26 frames longer than the headless port). `tools/keys_moved.py` then gives the port its keys after the load that many frames earlier, and the port plays the match that run of the real game played:
+
+  | Real run | Port's keys after the load | Sound calls | Pictures in the match |
+  |---|---|---|---|
+  | `p8_repeat1` | 15 frames earlier | all the same | 25 of 26 the same in every pixel |
+  | `p8_repeat2` | 26 frames earlier | all the same | 24 of 26 the same, 1 with two pixels off by one level |
+  | `p8_filter` | 287 frames earlier | all the same | 12 of 12 the same |
+
+  "All the same" is 193 buffers, every write by the checksum of its bytes (203; 202 in the practice match), and every play, stop, rewind, end, volume change, release and notification, with the timed ones a constant 16, 27 and 288 frames apart from the load to the end of the run. The match is 1,250 frames with 32 presses of both players' direction and attack keys, some held together. The one picture that is not the same, in both versus runs, is the frame where HEAT starts: 34 and 38 pixels of its burst of light differ, two of them by more than two colour levels, the largest by five.
+- **The comparison notices one frame.** With the keys after the load 14 or 16 frames earlier instead of 15, 23 of the same 26 pictures differ from the first run's.
+- **F12 looks the same.** Of the 12 pictures of the practice match (a thirteenth, frame 3,400, falls in the load and was left out), 7 were taken with the Filter mode on (after the F12 presses at real frames 3,602 and 4,002) and 5 with it off; all 12 are the port's in every pixel. A port run that never presses F12 gives the 5 and differs from each of the 7 in about 209,000 pixels, so the real game's mode was on and its smoothing is the port's, including the anisotropic filter the port treats as a linear one.
+- **A screen the port let a key skip.** In the practice run the script presses N on the versus screen before the match. The headless port, with its load over at once, leaves the screen at that key; the real game did nothing with it (presumably it was still loading) and left the screen by itself at frame 3,090 (the port, given no key there, leaves at 3,089). For the comparison the port's script was therefore given without the three keys the real game got while loading (`--drop`).
+
+To repeat the port's side (the same for the second run with 26 and offset -27, frames from 2,923, exit at 4,186):
+
+```bash
+cd recompiler
+python3 tools/keys_moved.py tests/input/versus_keys.txt 3000 15 > out/vs_m15.txt
+#   a headless port run with MBR_INPUT=out/vs_m15.txt MBR_SOUND=1 MBR_SOUND_OUT=0 MBR_SOUND_LOG=1 MBR_EPOCH=1165190500
+#   MBR_MOVIE=end MBR_EXIT_AT=4197 MBR_DUMP_AT=$(seq -s, 2934 50 4184) MBR_OUT=out/run/vs1
+.venv/bin/python tools/sound_compare.py ../port-work/runs/p8_repeat1 out/run/vs1
+.venv/bin/python tools/frame_compare.py ../port-work/runs/p8_repeat1 out/run/vs1 --offset -16 --from 2950
+python3 tools/keys_moved.py tests/input/filter_f12.txt 3500 287 --drop 2701 3499 > out/f12_m287.txt
+#   the same run with MBR_INPUT=out/f12_m287.txt MBR_EXIT_AT=4015 MBR_OUT=out/run/f12 and the real run's picture frames less 288
+.venv/bin/python tools/sound_compare.py ../port-work/runs/p8_filter out/run/f12
+.venv/bin/python tools/frame_compare.py ../port-work/runs/p8_filter out/run/f12 --offset -288 --from 3500
+```
+
+The two versus picture comparisons end in `RESULT: DIFFERENCES` because of the one HEAT frame; what to look for is that the list stays that frame (3,600).
+
+The 7 pictures before the match are the port's as well, at other frames: the six of the versus screen (the same in both real runs) are the port's of 14 frames later within one colour level in at most 68 pixels, and the last, at frame 2,900, is the port's frame 2,891 in every pixel. So on that screen the real game is ahead of the headless port and after the load behind it.
+
+What was not traced: why the real game does nothing with the key on the versus screen; why the versus screen runs 14 frames ahead; and the small shifts between the counts: up to the load the sound calls and the character-select pictures are 1 frame apart and the menu pictures 2 (as in "Against the real game's pictures"), after it sound and pictures are both 16 apart.
+
+What is still the port against itself: a match to its end with its win pose and results menu, the saved replay (its `_Header.ini` and round files) and its playback, Tag Battle, Team Battle, VS CPU, Arcade past the first seconds of its first match, Survival, the pause and practice menus, OPTIONS, and all the random-key runs. The way to compare them now exists (one run of the real game each, then the port's keys moved to follow it), with one condition: the real game must get through the script with its own load times, and the scripts were timed on the port. And the reference is the real game under Wine on this Mac, as in "Against the real game's pictures".
+
+Also not run: a match in the 16-bit full-screen mode, changing settings on the OPTIONS screens (they were opened, not used), and a real person's keys and controller in any of this.
 
 ## The frame hook
 
@@ -369,16 +502,17 @@ What the page cannot supply is the other half of the key. A `comap.dat` register
 - Environment variables and symbols still carry ReACT's `MBR_` prefix, and the browser build's files are still named `mbr-*`.
 - `tests/run_tests.py` and `tests/lib/harness.py` look for `mbr.exe` for the coverage check, and `tools/inventory.py` labels ReACT's `_ftol` address.
 - `recompiler/tools/` (`pad_check.sh`, `pad_script.py`, `pad_timeline.py`, `pad_training.py`, `compare_trace.py`, `frame_stats.py`, `inventory.py`, `pace_sim.mjs`, `sound_servo_sim.mjs`) and the Makefile's `title` and `compare` targets refer to ReACT's addresses, recordings or screenshots. None of them was run here.
-- In `web/`: `lib/pfile.js` and `lib/ptrim.js` read ReACT's archive table and store archives without the parts that game cannot read. This game's archives have another header (ReACT's reader takes one for a table of 2.4 billion entries), so its manifest marks no file for either and stores everything whole. The code stays because the import and file-access code is built around it, and the site's tests exercise it with a two-folder set of invented files (`web/tests/fixtures/fixture-manifest.js`). The heap sizes in `runtime/layout.h` and the block-cache and read-ahead sizes in `web/play.js` are ReACT's measurements.
+- In `web/`: `lib/pfile.js` and `lib/ptrim.js` read ReACT's archive table and store archives without the parts that game cannot read. This game's archives have another header (ReACT's reader takes one for a table of 2.4 billion entries), so its manifest marks no file for either and stores everything whole. The code stays because the import and file-access code is built around it, and the site's tests exercise it with a two-folder set of invented files (`web/tests/fixtures/fixture-manifest.js`). The heap sizes in `runtime/layout.h` are ReACT's measurements plus the second large-block range this game needed ("Memory in a long session"), and the block-cache and read-ahead sizes in `web/play.js` are ReACT's.
 - There is no settings page and no controls page (see "The browser build").
 
 ## Open questions
 
 - **The loading screen in unattended runs.** A headless run never shows it (see "Against the real game's pictures"), so its picture is only checked by a real-time run. Whether the browser build should keep it up for a minimum time is not decided.
-- **F12's effect.** What the game draws into a texture after F12 (see "Graphics"), and whether the port needs it.
+- **The real game's side of "Played through".** Compared so far: the step back, 1,250 frames of a two-player match (twice) and a practice match with F12. Not yet: a match to its end, the replay's files (`_Header.ini` and the rounds) and its playback, and the other modes. Each needs one run of the real game, which the port then follows with its keys moved (see "Against the real game"); whether the scripts, timed on the port, get the real game through its menus with its own load times is not known.
+- **Memory over a long session.** The most a four-character match needs was estimated, not measured, and every step back on character select costs 5 MiB for good. The real game takes the same step (its memory was not measured). Whether the port should give that memory back (it could tell that the game has dropped the pointers) or leave the game as it is, is not decided.
 - **Registration for other people.** The page asks for the two letters, which is enough for a `comap.dat` written under the same processor and Windows version as the runtime reports: this install's, made under Wine on this Mac. Anyone else's file fails on those two parts. What a public page should do about that is not decided; the port neither changes the check nor writes the file.
 - **Dialog 106's hidden number.** The detail dialog's code sets and reads an integer in control 1057, which the dialog does not have, and stores it at 0x93764c. What it does is not traced.
-- **Direct3D 9 use in a real match.** The reference trace ends at the title screen. Since then the menus, character select, the start of an arcade match and a short two-player match have run without reaching anything unimplemented, the first three also compared with the real game. A whole played match, the other modes and the options screens have not been run, on either side.
+- **Direct3D 9 use in a real match.** The reference trace ends at the title screen. Since then the menus, character select, the start of an arcade match and a short two-player match have run without reaching anything unimplemented, the first three also compared with the real game. Whole matches in every mode have since run on the port without reaching anything else unimplemented (see "Played through"); on the real game's side a two-player match's first 1,250 frames and a practice match with F12 were run and compared by picture, with no call trace.
 - **How loud a busy fight should be.** See "Sound": the port clips where the sum of the effects goes over full scale, and what the real DirectSound did is not known.
 - **The pace in real time.** In the hidden-window run the frames averaged 16.84 ms during the movie and 16.89 ms afterwards (59.4 and 59.2 a second), with seven frames longer than 40 ms in 97 s, the longest 146 ms. Whether a visible window does better or worse, and where the long frames come from, has not been looked at.
 - **The two picture differences with keys** (the preview figure on character select, the versus and loading screens): see "Input".

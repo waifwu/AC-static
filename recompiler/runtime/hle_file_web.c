@@ -143,6 +143,36 @@ EM_JS(int, js_fs_unlink, (const char *path, uint32_t *err), {
     }
 });
 
+EM_JS(int, js_fs_mkdir, (const char *path, uint32_t *err), {
+    try {
+        Module.mbr.fs.mkdir(UTF8ToString(path));
+        return 0;
+    } catch (e) {
+        HEAPU32[err >> 2] = e && e.code === 'EEXIST' ? 183 : e && e.win32 ? e.win32 : 31;
+        return -1;
+    }
+});
+
+EM_JS(int, js_fs_rmdir, (const char *path, uint32_t *err), {
+    try {
+        Module.mbr.fs.rmdir(UTF8ToString(path));
+        return 0;
+    } catch (e) {
+        HEAPU32[err >> 2] = e && e.win32 ? e.win32 : 31;
+        return -1;
+    }
+});
+
+EM_JS(int, js_fs_rename, (const char *from, const char *to, uint32_t *err), {
+    try {
+        Module.mbr.fs.rename(UTF8ToString(from), UTF8ToString(to));
+        return 0;
+    } catch (e) {
+        HEAPU32[err >> 2] = e && e.code === 'EEXIST' ? 183 : e && e.win32 ? e.win32 : 31;
+        return -1;
+    }
+});
+
 /* runs the listing and keeps it for js_fs_list_get; returns the count */
 EM_JS(int, js_fs_list, (const char *pattern), {
     const host = Module.mbr;
@@ -150,10 +180,11 @@ EM_JS(int, js_fs_list, (const char *pattern), {
     return host.listing.length;
 });
 
-EM_JS(double, js_fs_list_get, (int i, char *name, int name_n, int *is_dir), {
+EM_JS(double, js_fs_list_get, (int i, char *name, int name_n, int *is_dir, double *mtime_s), {
     const e = Module.mbr.listing[i];
     stringToUTF8(e.name, name, name_n);
     HEAP32[is_dir >> 2] = e.isDir ? 1 : 0;
+    HEAPF64[mtime_s >> 3] = e.mtime > 0 ? Math.floor(e.mtime / 1000) : 0; /* user-area entries have a date */
     return e.size;
 });
 
@@ -287,6 +318,12 @@ int hf_attributes(const char *gp, uint32_t *attr)
 
 int hf_delete(const char *gp, uint32_t *err) { return js_fs_unlink(gp, err); }
 
+int hf_mkdir(const char *gp, uint32_t *err) { return js_fs_mkdir(gp, err); }
+
+int hf_rmdir(const char *gp, uint32_t *err) { return js_fs_rmdir(gp, err); }
+
+int hf_move(const char *from, const char *to, uint32_t *err) { return js_fs_rename(from, to, err); }
+
 int hf_find(const char *pattern, HfEnt **ents)
 {
     int n = js_fs_list(pattern);
@@ -296,9 +333,10 @@ int hf_find(const char *pattern, HfEnt **ents)
     if (!*ents) return 0;
     for (int i = 0; i < n; i++) {
         int is_dir = 0;
-        (*ents)[i].size = (uint64_t)js_fs_list_get(i, (*ents)[i].name, (int)sizeof (*ents)[i].name, &is_dir);
+        double mt = 0;
+        (*ents)[i].size = (uint64_t)js_fs_list_get(i, (*ents)[i].name, (int)sizeof (*ents)[i].name, &is_dir, &mt);
         (*ents)[i].attr = is_dir ? 0x10u : 0x20u;
-        (*ents)[i].mtime = 0;
+        (*ents)[i].mtime = (int64_t)mt;
     }
     return n;
 }

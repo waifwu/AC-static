@@ -28,7 +28,8 @@
 //   files      { "/in/script.txt": "text" } written to the in-memory file system first
 //   seed       [{ path: "C:\\...\\cfg.cfg", url }] fetched and written to the user area
 //   resetUser  true: empty the user area first (a fresh "overlay")
-//   report     URL prefix; every output file and a summary are POSTed there
+//   report     URL prefix; every output file, with collect the user area's files (what the game
+//              wrote), and a summary are POSTed there
 //   persist    false: do not write the user area back to OPFS when the run ends
 //   keys       [{ frame, code, down }] KeyboardEvents dispatched at those frames (tests the
 //              real keyboard path; scripts in env.MBR_INPUT bypass it)
@@ -56,7 +57,9 @@ const unattended = isUnattended(params);
 // paths the game keeps in memory are identical in both.
 export const GUEST_DIR = 'C:\\Games\\MBACPC_EN';
 const EXE_NAME = 'mbacPC.exe';
-const MOUNTS = [{ path: GUEST_DIR, dir: GAME_FOLDER }];
+// userDirs: the install's Replay folder holds nothing the game reads, so it is not imported; the
+// game writes its replays there (replay\ReplayTmp) and expects the folder to exist.
+const MOUNTS = [{ path: GUEST_DIR, dir: GAME_FOLDER, userDirs: ['Replay'] }];
 
 function show(kind, html) {
   const m = $('message');
@@ -203,14 +206,31 @@ function injectPads(host, list) {
 
 // ------------------------------------------------------------ user-area helpers for unattended runs
 function emptyUserArea(fs) {
-  const walk = (dir) => {
+  // Files and the folders the game made (a saved replay's), but not the folders a mount starts with.
+  const walk = (dir, keep) => {
     for (const e of fs.list(dir)) {
       if (e.area !== 'user') continue;
       const p = `${dir}\\${e.name}`;
-      if (e.isDir) walk(p); else fs.unlink(p);
+      if (!e.isDir) { fs.unlink(p); continue; }
+      walk(p, []);
+      if (!keep.some((k) => k.toLowerCase() === e.name.toLowerCase())) fs.rmdir(p);
     }
   };
-  for (const m of MOUNTS) walk(m.path);
+  for (const m of MOUNTS) walk(m.path, m.userDirs || []);
+}
+
+// Every file of the user area, as [path below the mount with "/", bytes]: what the game wrote.
+function userFiles(fs) {
+  const out = [];
+  const walk = (dir, rel) => {
+    for (const e of fs.list(dir)) {
+      if (e.area !== 'user') continue;
+      const p = `${dir}\\${e.name}`;
+      if (e.isDir) walk(p, `${rel}${e.name}/`); else out.push([`${rel}${e.name}`, fs.readAtSync(p, 0, e.size)]);
+    }
+  };
+  for (const m of MOUNTS) walk(m.path, '');
+  return out;
 }
 
 async function post(url, body, type) {
@@ -407,9 +427,9 @@ async function main() {
     }
   } catch (e) {
     const text = String(e && e.message || e);
-    // the build's memory is one fixed block of 480 MiB (recompiler/runtime/layout.h)
+    // the build's memory is one fixed block of 608 MiB (recompiler/runtime/layout.h)
     if (/out of memory|allocat|enough memory|memory pages/i.test(text)) {
-      await fail(`The browser could not set aside the memory the game needs (480 MB in one block).<br><small>${esc(text)}</small>`, { outOfMemory: true });
+      await fail(`The browser could not set aside the memory the game needs (608 MB in one block).<br><small>${esc(text)}</small>`, { outOfMemory: true });
     } else {
       await fail(`The game build could not be started: ${esc(text)}`);
     }
@@ -452,7 +472,7 @@ async function main() {
     crossOriginIsolated: self.crossOriginIsolated === true,
     devicePixelRatio: window.devicePixelRatio,
     visibility: document.visibilityState,
-    memory: cfg.collect && host.heap ? touchedPages(host.heap.buffer, 0x1a000000 /* GUEST_TOP, recompiler/runtime/layout.h */) : null,
+    memory: cfg.collect && host.heap ? touchedPages(host.heap.buffer, 0x22000000 /* GUEST_TOP, recompiler/runtime/layout.h */) : null,
     audio: audio.summary(),
     display: fullscreen.gameState, // the game's display mode as last reported by the runtime (lib/fullscreen.js)
   };
@@ -491,6 +511,7 @@ async function main() {
         const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
         await post(`${cfg.report}/out/frames/canvas_${String(frame).padStart(6, '0')}.png`, bytes);
       }
+      if (cfg.collect) for (const [rel, bytes] of userFiles(fs)) await post(`${cfg.report}/out/user/${rel.split('/').map(encodeURIComponent).join('/')}`, bytes);
       await post(`${cfg.report}/out/stderr.txt`, stderr.join('\n') + '\n', 'text/plain');
       if (host.frameTimes) await post(`${cfg.report}/out/frametimes.json`, JSON.stringify(host.frameTimes), 'application/json');
       await post(`${cfg.report}/__done`, JSON.stringify(summary), 'application/json');

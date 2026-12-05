@@ -2,7 +2,7 @@
 # The browser build against the native build: the same runs in both, compared (README, "The browser build").
 #
 #   tools/web_check.sh [--browser chrome|firefox] [--mode jspi|asyncify] [RUN ...]
-#       (from recompiler/, after make build, make wasm and tools/webrun.mjs import; about three minutes)
+#       (from recompiler/, after make build, make wasm and tools/webrun.mjs import; about eight minutes)
 #
 # Runs (default: all): demo  no input, title to the demonstration match, 8,000 frames
 #                      keys  tests/input/versus_keys.txt, a two-player match
@@ -10,11 +10,22 @@
 #                      menu  tests/input/menu_arcade.txt, into an arcade match
 #                      movie the opening movie decoded and played
 #                      first a first start: no cfg.cfg, app.cfg or _Ranking.dat
+#                      versus tests/input/versus_full.txt, a two-player match to its end and back
+#                             to character select
+#                      replay tests/input/replay.txt, that match saved as a replay and played back
+#                      filter tests/input/filter_f12.txt, the F12 "Filter" mode on, off and on
+#                      tag    tests/input/tag_battle.txt, a Tag Battle: four characters, the most
+#                             memory a match holds
+# Not in the default list:  memory  93,500 frames of random keys (tools/soak_gen.py, seed 81), the
+#                             run that fills the first large-block range and goes on into the
+#                             second (README, "Memory in a long session"); sound logged, not
+#                             captured; ten to twenty minutes
 # Every run is unattended on the virtual clock with the date pinned and the sound mixed, logged
 # and captured but not played; the browser is headless. For each run, both sides must give
 #   - the same frames.log but for the elapsed column: hashes of the game's data, every frame
 #   - the same sound.log and the same captured sound, byte for byte
 #   - the same pictures, to within 2 levels (the two builds blend on different graphics back ends)
+#   - the same files written, byte for byte (settings, records, replays)
 # Native output goes to out/web_check/n_RUN, the browser's to out/webrun/wc_RUN.
 set -u
 cd "$(dirname "$0")/.."
@@ -29,7 +40,7 @@ while [ $# -gt 0 ]; do
         *) break;;
     esac
 done
-[ $# -gt 0 ] || set -- demo keys pads menu movie first
+[ $# -gt 0 ] || set -- demo keys pads menu movie first versus replay filter tag
 O=out/web_check
 mkdir -p $O
 grep -v '^#' tests/input/versus_keys.txt > $O/keys.txt
@@ -49,7 +60,7 @@ pair() { # name exit_frame input|- game_folder|- [VAR=value ...]
     rm -rf $a; mkdir -p $a
     env MBR_HEADLESS=1 MBR_GAME_DIR="$GAME" MBR_DRIVE_C="${DRIVE_C:-$GAME/../..}" MBR_OVERLAY=$a/overlay MBR_LOG=/dev/null MBR_OUT=$a \
         MBR_SOUND_CAPTURE=$a/capture.wav "${nat[@]}" out/mbac_native > $a/stdout.txt 2>&1 &
-    node tools/webrun.mjs run --browser $BROWSER --headless ${MODE[@]+"${MODE[@]}"} --name wc_$n --timeout 600 --env MBR_SOUND_CAPTURE=/out/capture.wav "${web[@]}" > $O/w_$n.txt 2>&1
+    node tools/webrun.mjs run --browser $BROWSER --headless ${MODE[@]+"${MODE[@]}"} --name wc_$n --timeout ${WEB_TIMEOUT:-600} --env MBR_SOUND_CAPTURE=/out/capture.wav "${web[@]}" > $O/w_$n.txt 2>&1
     wait
     local ok=1 v
     grep -q "MBR_EXIT_AT reached at frame $x" $a/stdout.txt || { echo "$n: the native run did not reach frame $x: $(head -1 $a/stdout.txt)"; ok=0; }
@@ -58,7 +69,8 @@ pair() { # name exit_frame input|- game_folder|- [VAR=value ...]
         v=$($PY tools/frames_equal.py $a/frames.log $b/frames/frames.log 2>&1) || ok=0
         echo "$n: data: $(echo "$v" | head -2 | tr "\n" " ")"
         cmp -s $a/sound.log $b/frames/sound.log && v="the same sound log ($(wc -l < $a/sound.log | tr -d ' ') lines)" || { v="ANOTHER sound log"; ok=0; }
-        cmp -s $a/capture.wav $b/capture.wav && v="$v, the same captured sound ($(wc -c < $a/capture.wav | tr -d ' ') bytes)" || { v="$v, ANOTHER captured sound"; ok=0; }
+        if [ ! -e $a/capture.wav ] && [ ! -e $b/capture.wav ]; then v="$v, sound not captured in this run"
+        else cmp -s $a/capture.wav $b/capture.wav && v="$v, the same captured sound ($(wc -c < $a/capture.wav | tr -d ' ') bytes)" || { v="$v, ANOTHER captured sound"; ok=0; }; fi
         echo "$n: sound: $v"
         v=$($PY tools/pictures_equal.py $a $b/frames) || ok=0
         echo "$n: pictures: $v"
@@ -66,6 +78,8 @@ pair() { # name exit_frame input|- game_folder|- [VAR=value ...]
             v=$($PY tools/pictures_equal.py $a $b/frames --prefix movie_) || ok=0
             echo "$n: movie pictures: $v"
         fi
+        v=$($PY tools/files_equal.py $a/overlay $b/user 2>&1) || ok=0
+        echo "$n: files written: $v"
         echo "$n: browser: $(grep -E '^  memory' $O/w_$n.txt | sed 's/^  //')"
     fi
     [ $ok = 1 ] && echo "$n: PASS" || { echo "$n: DIFFERENCES"; bad=1; }
@@ -81,6 +95,12 @@ for r in "$@"; do
             F=$O/first_game; rm -rf $F; mkdir -p $F
             for f in "$GAME"/*; do case "$(basename "$f")" in cfg.cfg|app.cfg|_Ranking.dat) ;; *) ln -s "$(cd "$(dirname "$f")" && pwd)/$(basename "$f")" $F/;; esac; done
             pair first 3000 - $F MBR_MOVIE=end MBR_DUMP_AT=$(every 200 20 2990);;
+        versus) pair versus 9000 tests/input/versus_full.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 3000 24 8990);;
+        replay) pair replay 17500 tests/input/replay.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 8700 35 17490);;
+        filter) pair filter 4300 tests/input/filter_f12.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 3500 4 4290);;
+        tag)    pair tag 9000 tests/input/tag_battle.txt - MBR_MOVIE=end MBR_DUMP_AT=$(every 3600 22 8990);;
+        memory) python3 tools/soak_gen.py 81 100000 $O/soak81.txt > /dev/null
+                WEB_TIMEOUT=3000 pair memory 93500 $O/soak81.txt - MBR_EPOCH=$((1165190500 + 81 * 7919)) MBR_MOVIE=end MBR_SOUND_CAPTURE= MBR_DUMP_AT=$(every 92000 6 93490);;
         *) echo "unknown run $r"; bad=1;;
     esac
 done

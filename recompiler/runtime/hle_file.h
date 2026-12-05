@@ -32,6 +32,15 @@ int hf_mtime(int fd, int64_t *unix_seconds);
 void hf_close(int fd);
 int hf_attributes(const char *guest_path, uint32_t *attr);                /* 0, or -1 if there is no such file */
 int hf_delete(const char *guest_path, uint32_t *err);                     /* 0 on success */
+/* CreateDirectoryA: 0 on success; *err = 183 if it is there already, 3 if its parent is not */
+int hf_mkdir(const char *guest_path, uint32_t *err);
+/* RemoveDirectoryA: 0 on success; *err = 145 if it is not empty, 2 if it is not there, 5 if it
+ * is a folder of the installed game */
+int hf_rmdir(const char *guest_path, uint32_t *err);
+/* MoveFileA, for a file or a folder with what is in it (the game saves a replay by renaming
+ * .\\replay\\ReplayTmp to a slot's name): 0 on success; *err = 183 if the new name is taken, 2 if
+ * the old one is not there, 5 if it belongs to the installed game */
+int hf_move(const char *guest_from, const char *guest_to, uint32_t *err);
 /* FindFirstFileA: every entry matching the pattern ("dir\\*.RPD"), in a malloc'd array
  * (*ents, free() it). Returns the count. */
 int hf_find(const char *guest_pattern, HfEnt **ents);

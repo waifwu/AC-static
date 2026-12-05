@@ -57,7 +57,8 @@ static Handle *handle_get(uint32_t h)
  * (the call log stops logging repeated calls after the start-up frames). Fields:
  *   FRAME open  GUEST_PATH ACCESS ok|err=N      FRAME attr GUEST_PATH ok|missing
  *   FRAME read  GUEST_PATH OFFSET BYTES_READ    FRAME view GUEST_PATH OFFSET SIZE
- *   FRAME find  PATTERN    MATCHES
+ *   FRAME find  PATTERN    MATCHES             FRAME mkdir GUEST_PATH ok|err=N  (and rmdir)
+ *   FRAME move  FROM TO ok|err=N
  * ../port-work/tools/archive_reads.py maps the reads to .p archive entries. */
 static FILE *file_trace(void)
 {
@@ -178,6 +179,125 @@ static uint32_t k_DeleteFileA(HleCtx *c)
     return 1;
 }
 
+/* The game makes .\\replay\\ReplayTmp when it is not there, at the end of a match's first round,
+ * and writes the round's replay into it. */
+static uint32_t k_CreateDirectoryA(HleCtx *c)
+{
+    uint32_t err = 0;
+    int r = hf_mkdir(gstr(ARG(0)), &err);
+    FTRACE("mkdir\t%s\t%s%.0u\n", gstr(ARG(0)), r ? "err=" : "ok", r ? err : 0);
+    if (r != 0) { SETERR(err); return 0; }
+    return 1;
+}
+
+/* The game empties and removes .\\replay\\ReplayTmp (0x432900: every file in it deleted, then the
+ * folder) before the next match writes its replays there. */
+static uint32_t k_RemoveDirectoryA(HleCtx *c)
+{
+    uint32_t err = 0;
+    int r = hf_rmdir(gstr(ARG(0)), &err);
+    FTRACE("rmdir\t%s\t%s%.0u\n", gstr(ARG(0)), r ? "err=" : "ok", r ? err : 0);
+    if (r != 0) { SETERR(err); return 0; }
+    return 1;
+}
+
+/* The C runtime's rename(): "Save Replay" renames .\\replay\\ReplayTmp to the chosen slot's name. */
+static uint32_t k_MoveFileA(HleCtx *c)
+{
+    uint32_t err = 0;
+    char from[1024];
+    snprintf(from, sizeof from, "%s", gstr(ARG(0)));
+    int r = hf_move(from, gstr(ARG(1)), &err);
+    FTRACE("move\t%s\t%s\t%s%.0u\n", from, gstr(ARG(1)), r ? "err=" : "ok", r ? err : 0);
+    if (r != 0) { SETERR(err); return 0; }
+    return 1;
+}
+
+/* "Save Replay" writes the slot's details with this (0x43cf90): [section] and key=value lines in
+ * an .ini file in the slot's folder, which the replay browser reads back with a parser of its
+ * own. The file is rewritten whole: the key's line replaced where the section has it, else added
+ * at the section's end, else section and key added at the file's end. Lines end in CR LF. */
+static uint32_t k_WritePrivateProfileStringA(HleCtx *c)
+{
+    if (!ARG(0) || !ARG(1) || !ARG(2) || !ARG(3))
+        hle_stop("KERNEL32.WritePrivateProfileStringA with a NULL argument (deleting a key or a section) is not implemented");
+    char sec[256], key[256], path[1024];
+    snprintf(sec, sizeof sec, "%s", gstr(ARG(0)));
+    snprintf(key, sizeof key, "%s", gstr(ARG(1)));
+    snprintf(path, sizeof path, "%s", gstr(ARG(3)));
+    char *val = strdup(gstr(ARG(2)));
+    char *old = NULL, where[1100];
+    size_t on = 0;
+    uint32_t err = 0;
+    int fd = hf_open(path, 0x80000000u, 3, &err, where, sizeof where);
+    if (fd >= 0) {
+        uint64_t sz = 0;
+        if (hf_size(fd, &sz) == 0 && sz) {
+            if (sz > (1u << 20)) hle_stop("KERNEL32.WritePrivateProfileStringA: the file is larger than 1 MiB");
+            uint32_t g = hle_heap_alloc((uint32_t)sz, 1);
+            if (!g) hle_stop("KERNEL32.WritePrivateProfileStringA: the guest heap is full");
+            on = hf_read(fd, g, (uint32_t)sz);
+            old = malloc(on + 1);
+            if (old) memcpy(old, G2H(g), on);
+            hle_heap_free(g);
+        }
+        hf_close(fd);
+    }
+    size_t cap = on + 2 * (on / 2 + 1) + strlen(sec) + strlen(key) + strlen(val) + 32, n = 0;
+    char *out = malloc(cap);
+    if (!val || !out || (on && !old)) hle_stop("out of host memory (WritePrivateProfileStringA)");
+    int in_sec = 0, done = 0;
+    const size_t kl = strlen(key), sl = strlen(sec);
+#define PUT_KEY() (n += (size_t)snprintf(out + n, cap - n, "%s=%s\r\n", key, val), done = 1)
+    for (size_t i = 0; i < on;) {
+        size_t e = i;
+        while (e < on && old[e] != '\n') e++;
+        size_t len = e - i;                       /* the line without its LF... */
+        if (len && old[i + len - 1] == '\r') len--; /* ...and without its CR */
+        const char *l = old + i;
+        size_t a = 0;
+        while (a < len && (l[a] == ' ' || l[a] == '\t')) a++;
+        int replaced = 0;
+        if (a < len && l[a] == '[') {
+            if (in_sec && !done) PUT_KEY();
+            in_sec = len - a >= sl + 2 && !strncasecmp(l + a + 1, sec, sl) && l[a + 1 + sl] == ']';
+        } else if (in_sec && !done && len - a >= kl && !strncasecmp(l + a, key, kl)) {
+            size_t b = a + kl;
+            while (b < len && (l[b] == ' ' || l[b] == '\t')) b++;
+            if (b < len && l[b] == '=') { PUT_KEY(); replaced = 1; }
+        }
+        if (!replaced) {
+            memcpy(out + n, l, len);
+            n += len;
+            out[n++] = '\r';
+            out[n++] = '\n';
+        }
+        i = e < on ? e + 1 : e;
+    }
+    if (!done) {
+        if (!in_sec) n += (size_t)snprintf(out + n, cap - n, "[%s]\r\n", sec);
+        PUT_KEY();
+    }
+#undef PUT_KEY
+    int ok = 0;
+    fd = hf_open(path, 0x40000000u, 2, &err, where, sizeof where);
+    if (fd >= 0) {
+        uint32_t g = hle_heap_alloc((uint32_t)n, 1), w = 0;
+        if (!g) hle_stop("KERNEL32.WritePrivateProfileStringA: the guest heap is full");
+        memcpy(G2H(g), out, n);
+        ok = hf_write(fd, g, (uint32_t)n, &w) == 0 && w == n;
+        hle_heap_free(g);
+        hf_close(fd);
+        hle_log("  [%s] %s=%s -> %s (%u bytes)\n", sec, key, val, where, (unsigned)n);
+    }
+    FTRACE("ini\t%s\t%s.%s\t%s\n", path, sec, key, ok ? "ok" : "failed");
+    free(old);
+    free(out);
+    free(val);
+    if (!ok) { SETERR(err ? err : 5); return 0; }
+    return 1;
+}
+
 static uint32_t k_SetFileAttributesA(HleCtx *c)
 {
     /* attributes are not modelled (the game folder is never written); succeed for files that exist */
@@ -194,11 +314,23 @@ static struct { HfEnt *e; int n, pos; } finds[H_MAX];
 
 static uint64_t unix_to_filetime(int64_t t) { return (uint64_t)(t + 11644473600ll) * 10000000ull; }
 
+/* The date of a file as the game gets it. With the date pinned (MBR_EPOCH) every file has the
+ * pinned date, so a run that shows file dates (the replay list) repeats exactly. */
+static int64_t file_date(int64_t real)
+{
+    static long long epoch = -2;
+    if (epoch == -2) {
+        const char *e = getenv("MBR_EPOCH");
+        epoch = e && *e ? atoll(e) : -1;
+    }
+    return epoch >= 0 ? (int64_t)epoch : real;
+}
+
 static void put_find_data(uint32_t p, const HfEnt *e)
 {
     guest_memset(p, 0, 320);
     wr32(p, e->attr);
-    uint64_t ft = unix_to_filetime(e->mtime);
+    uint64_t ft = unix_to_filetime(file_date(e->mtime));
     for (int k = 0; k < 3; k++) wr64(p + 4 + 8u * (uint32_t)k, ft);
     wr32(p + 28, (uint32_t)(e->size >> 32));
     wr32(p + 32, (uint32_t)e->size);
@@ -254,7 +386,7 @@ static uint32_t k_GetFileTime(HleCtx *c)
     Handle *p = handle_get(ARG(0));
     int64_t mt;
     if (!p || p->fd < 0 || hf_mtime(p->fd, &mt) != 0) { SETERR(6); return 0; }
-    uint64_t ft = unix_to_filetime(mt);
+    uint64_t ft = unix_to_filetime(file_date(mt));
     for (int k = 1; k <= 3; k++)
         if (ARG(k)) wr64(ARG(k), ft);
     return 1;
@@ -569,7 +701,8 @@ static uint32_t va_brk = VA_LO;
 #define NCLASS 513
 static uint32_t freelist[NCLASS]; /* class i holds blocks of capacity 8*i; class 0 = large, first fit */
 
-/* ---- 64 KB-granular regions in [REGION_LO, REGION_HI): lowest address that fits ---- */
+/* ---- 64 KB-granular regions in [REGION_LO, REGION_HI) and, when that is full, in
+ * [GUEST_REGION2_LO, GUEST_REGION2_HI): lowest address that fits ---- */
 typedef struct { uint32_t base, size; } Region;
 #define MAX_REGIONS 4096
 static Region rfree[MAX_REGIONS];   /* free regions, sorted by base, coalesced */
@@ -580,7 +713,11 @@ static uint32_t region_peak;
 
 static uint32_t region_alloc(uint32_t bytes)
 {
-    if (rfree_n < 0) { rfree[0].base = REGION_LO; rfree[0].size = REGION_HI - REGION_LO; rfree_n = 1; }
+    if (rfree_n < 0) {
+        rfree[0].base = REGION_LO; rfree[0].size = REGION_HI - REGION_LO;
+        rfree[1].base = GUEST_REGION2_LO; rfree[1].size = GUEST_REGION2_HI - GUEST_REGION2_LO; /* not adjacent: never merged */
+        rfree_n = 2;
+    }
     uint32_t need = (bytes + 0xFFFFu) & ~0xFFFFu;
     for (int i = 0; i < rfree_n; i++) {
         if (rfree[i].size < need) continue;
@@ -604,7 +741,7 @@ static uint32_t region_alloc(uint32_t bytes)
 
 static int region_of(uint32_t p) /* index in rused of the region holding p, or -1 */
 {
-    if (p < REGION_LO || p >= REGION_HI) return -1;
+    if ((p < REGION_LO || p >= REGION_HI) && (p < GUEST_REGION2_LO || p >= GUEST_REGION2_HI)) return -1;
     for (int i = 0; i < rused_n; i++)
         if (p >= rused[i].base && p < rused[i].base + rused[i].size) return i;
     return -1;
@@ -691,7 +828,7 @@ static void heap_free(uint32_t p)
  * apart from both the game's heap and the regions, so turning sound on moves none of the
  * game's own allocations. 64-byte granular, first fit. ---- */
 #define ARENA_LO GUEST_ARENA_LO
-#define ARENA_HI GUEST_HEAP_HI
+#define ARENA_HI GUEST_ARENA_HI
 static Region afree[MAX_REGIONS], aused[MAX_REGIONS];
 static int afree_n = -1, aused_n;
 static uint32_t arena_top;
@@ -766,8 +903,8 @@ void hle_heap_free(uint32_t p)
 
 void hle_heap_report(FILE *f)
 {
-    fprintf(f, "  guest heap: small blocks up to %08x (limit %08x); regions %d live, peak %08x (limit %08x)\n", heap_brk,
-            HEAP_HI, rused_n, region_peak, REGION_HI);
+    fprintf(f, "  guest heap: small blocks up to %08x (limit %08x); regions %d live, peak %08x (limit %08x, then %08x to %08x)\n",
+            heap_brk, HEAP_HI, rused_n, region_peak, REGION_HI, GUEST_REGION2_LO, GUEST_REGION2_HI);
 }
 
 static uint32_t k_HeapCreate(HleCtx *c) { (void)c; static uint32_t next = 0x00E00000u; next += 0x10000; return next; }
@@ -1518,7 +1655,7 @@ static uint32_t k_CompareStringA(HleCtx *c)
 #define K(name, fmt) { "KERNEL32.DLL", #name, -1, fmt, k_##name }
 const HleDef hle_kernel32[] = {
     K(CreateFileA, "sxxxxxx"), K(ReadFile, ""), K(WriteFile, ""), K(GetFileSize, ""), K(SetFilePointer, ""),
-    K(CloseHandle, ""), K(GetFileAttributesA, "s"), K(SetFileAttributesA, "sx"), K(DeleteFileA, "s"), K(FindFirstFileA, "sx"),
+    K(CloseHandle, ""), K(GetFileAttributesA, "s"), K(SetFileAttributesA, "sx"), K(DeleteFileA, "s"), K(CreateDirectoryA, "sx"), K(RemoveDirectoryA, "s"), K(MoveFileA, "ss"), K(WritePrivateProfileStringA, "ssss"), K(FindFirstFileA, "sx"),
     K(FindNextFileA, ""), K(FindClose, ""), K(GetFileTime, ""), K(FileTimeToLocalFileTime, ""),
     K(FileTimeToSystemTime, ""), K(FileTimeToDosDateTime, ""), K(FlushFileBuffers, ""),
     K(OpenFile, "sxx"), K(_llseek, ""), K(_lread, ""), K(_lclose, ""),

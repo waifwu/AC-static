@@ -53,6 +53,11 @@ int gfx_target_new(int w, int h);   /* RGBA8 colour target (alpha kept at 1: the
  * 16 bits, so draws, blends and readbacks have the precision they have on a 16-bit display. */
 enum { GFX_FMT_RGBA8, GFX_FMT_RGB565, GFX_FMT_RGB555 };
 int gfx_target_new_fmt(int w, int h, int fmt);
+/* A texture handle that samples the target's colour, for a draw into another target (a
+ * Direct3D texture created to be drawn into). It belongs to the target: gfx_target_free ends
+ * it, gfx_texture_free on it does nothing, and it takes no uploads. */
+int gfx_target_texture(int rt);
+void gfx_target_free(int rt);
 void gfx_target_clear(int rt, int x0, int y0, int x1, int y1, uint32_t argb);
 void gfx_target_read(int rt, uint8_t *rgba);          /* w*h*4, top row first */
 void gfx_target_write(int rt, const uint8_t *rgba);

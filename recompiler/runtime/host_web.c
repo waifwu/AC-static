@@ -49,8 +49,11 @@ EM_JS(void, js_host_keyboard, (uint8_t *keys, uint8_t *quit), {
     };
     const host = Module.mbr;
     if (!keys) return; /* unattended runs take input from the script only */
+    /* The game opens its pause menu (in Practice, the practice menu) on F5 and nothing else, and
+     * a browser reloads the page on F5. Enter, which the game does not read, stands in for it. */
+    const standIn = { Enter: 0x3F, NumpadEnter: 0x3F };
     const onKey = (down) => (e) => {
-        const k = dik[e.code];
+        const k = standIn[e.code] ?? dik[e.code];
         if (k === undefined || e.metaKey) return;
         /* browser shortcuts keep working: F5, F11, F12 and anything with Ctrl or Alt held */
         const browserKey = e.code === 'F5' || e.code === 'F11' || e.code === 'F12' || ((e.ctrlKey || e.altKey) && !/^(Control|Alt)/.test(e.code));

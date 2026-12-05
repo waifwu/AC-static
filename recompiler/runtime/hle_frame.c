@@ -708,7 +708,7 @@ static void prof_report(FILE *f) { (void)f; }
 void hle_frame_report(FILE *f)
 {
     prof_report(f);
-    char s[300];
+    char s[640];
     hle_gfx_stats(s, sizeof s);
     fprintf(f, "  frames: %u; %s\n", frame_no, s);
     hle_heap_report(f);

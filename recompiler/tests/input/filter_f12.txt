@@ -1,0 +1,22 @@
+# F12, the game's "Filter" mode, in a practice match (tools/web_check.sh filter): PRACTICE from
+# the title menu, the first character for both sides, into the match. F12 at 3600 turns the mode
+# on (the frame is drawn into a texture and that texture onto the screen with a smoothing filter,
+# and the title bar says "Filter"), at 3800 off, at 4000 on again. A headless run with
+# MBR_MOVIE=end and MBR_SOUND=1.
+1300 press N 6
+1500 press DOWN 6
+1520 press DOWN 6
+1540 press DOWN 6
+1700 press N 6
+1900 press N 6
+2100 press N 6
+2300 press N 6
+2500 press N 6
+2700 press N 6
+2900 press N 6
+3100 press N 6
+3300 press N 6
+3500 press N 6
+3600 press F12 6
+3800 press F12 6
+4000 press F12 6

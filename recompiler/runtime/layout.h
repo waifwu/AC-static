@@ -20,7 +20,15 @@
 #define GUEST_REGION_HI    0x16000000u
 #define GUEST_VA_LO        GUEST_REGION_HI /* VirtualAlloc, 16 MiB */
 #define GUEST_ARENA_LO     0x17000000u  /* DirectSound buffers and file views, 48 MiB */
-#define GUEST_HEAP_HI      0x1A000000u
+#define GUEST_ARENA_HI     0x1A000000u
+/* More regions, taken only when the first range has no room: 128 MiB. A match of four
+ * characters (Tag Battle, Team Battle) holds up to about 320 MiB in large blocks, nearly all of
+ * it texture pixels, which is more than the first range; and every step back inside character
+ * select leaves 5 MiB behind for good (README, "Memory in a long session"). The range lies above
+ * everything else so that no address of a run that fitted before has moved. */
+#define GUEST_REGION2_LO   GUEST_ARENA_HI
+#define GUEST_REGION2_HI   0x22000000u
+#define GUEST_HEAP_HI      0x22000000u
 #define GUEST_TOP          GUEST_HEAP_HI /* nothing guest-visible lies above this (wasm: the host's own data starts here) */
 /* Main-thread TEB and PEB. Windows puts them just below 2 GB (0x7FFDE000); they sit in the
  * gap above the stack instead, so that the whole guest space ends at GUEST_TOP and a wasm
