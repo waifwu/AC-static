@@ -1,6 +1,6 @@
 # The browser side
 
-The pages and libraries the browser build runs on. What they do, how they were checked and what is not verified is in the project README, "The browser build" and "Registration". Nothing here contains game data, and the pages upload nothing: your files go from your disk into this browser's private storage for the site's address.
+The pages and libraries the browser build runs on. See the project [`README.md`](../README.md) for architecture, registration, and verification details. Nothing here contains game data, and the pages upload nothing: your files go from your disk into this browser's private storage (OPFS) for the site's origin.
 
 | Path | What |
 |---|---|
