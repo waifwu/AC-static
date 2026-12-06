@@ -323,7 +323,7 @@ static void fiber_switch(int from, int to, int final)
  * the main thread still runs whole frames between its own yields, and nothing in the HLE
  * keeps state from one call of the loader's to the next that a frame could disturb (a
  * locked surface is the loader's own memory until it is drawn). Threads of raised priority
- * (the sound streams) are short and never cut.
+ * (the sound streams) are not cut at system calls; thr_raised_point below is where they are.
  *
  * Not on the virtual clock: unattended runs keep their exact timeline (the loader makes
  * the same progress per frame as before) and so stay comparable with the reference.
@@ -530,6 +530,30 @@ void thr_preempt_point(void)
         return;
     }
     if (!runnable(0, clock_peek())) return; /* the main thread sleeps or waits for this one: go on */
+    n_preempt++;
+    switch_to(0, 0);
+    gap_last = 0;
+}
+
+/* A raised thread gives way too, where the runtime names a place for it. The one raised thread
+ * here is the music streamer, and what it does in a turn is decode 2 s of Ogg Vorbis without
+ * a single system call in between (game.h, GAME_FN_OV_READ): 14 to 30 ms in Chrome on the
+ * machine this was measured on, in one frame, every 2 s for as long as music plays, and the
+ * frame behind it came late, most times by a whole refresh. The place is the entry of ov_read, between two
+ * packets (hle_fast.c). The thread then goes on in the main thread's next hand-overs, where
+ * pick() takes it first: with the rest of a frame per slice a refill is spread over two or
+ * three frames. It has the time: the cursor comes back to the third being refilled 4 s later
+ * (the run report's "min refill margin": 1.88 s at the least with this, as before).
+ * Real-time runs only, like every slice, and never while the main thread waits for this
+ * thread or for anything else. */
+static unsigned long n_raised_cut;
+
+void thr_raised_point(void)
+{
+    if (cur == 0 || slice_mode != 1 || thr[cur].prio <= 0) return;
+    if (host_now() < slice_end) return;
+    if (!runnable(0, clock_peek())) return;
+    n_raised_cut++;
     n_preempt++;
     switch_to(0, 0);
     gap_last = 0;
@@ -848,6 +872,7 @@ void thr_report(FILE *f)
     thr_dump_states(f);
     fprintf(f, "  guest threads: %d created, %lu switches", n_thr - 1, n_switches);
     if (slice_mode > 0) fprintf(f, ", %lu at the end of a time slice (%s)", n_preempt, slice_mode == 1 ? "by time" : "by calls");
+    if (n_raised_cut) fprintf(f, " (%lu of a raised thread between two packets of music)", n_raised_cut);
     if (n_abandoned) fprintf(f, ", %lu joined threads ended in their sleep", n_abandoned);
     if (n_slice_sleeps) fprintf(f, ", %lu sleeps taken out of a slice", n_slice_sleeps);
     if (n_slice_long) fprintf(f, " (%lu longer ones that fitted waited)", n_slice_long);

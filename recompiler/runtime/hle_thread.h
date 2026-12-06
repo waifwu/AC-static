@@ -29,6 +29,7 @@ int thr_in_background(void);
 extern int thr_preempt_armed;                 /* a background thread runs with slices on */
 void thr_preempt_point(void);                 /* end of every system call while thr_preempt_armed */
 void thr_slice_check(void);                   /* inside a long system call: hand back now if the slice is up */
+void thr_raised_point(void);                  /* a place where a raised thread may be cut (hle_fast.c: between two packets of music) */
 /* thr_hurry(t): until thr_hurry(0), thread t's sleeps do not wait: each only hands back to
  * the main thread when the time slice is up, whatever t's priority (hle_fast.c: the music
  * stream decoding the first half of a new track) */

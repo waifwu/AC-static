@@ -705,6 +705,8 @@ static void prof_start(void) {}
 static void prof_report(FILE *f) { (void)f; }
 #endif
 
+static void pace_report(FILE *f);
+
 void hle_frame_report(FILE *f)
 {
     prof_report(f);
@@ -724,6 +726,7 @@ void hle_frame_report(FILE *f)
     hle_views_report(f);
     hle_fast_report(f);
     thr_report(f);
+    pace_report(f);
     hle_dshow_report(f);
 }
 
@@ -760,6 +763,57 @@ static void frame_yield(int mode)
     thr_yield_until(end);
 }
 
+/* The browser's wait is the frame's whole wait. The limiter that follows it does not know that:
+ * it reads its timer and spins on the clock until its own frame time has passed since the
+ * reading it took when its last wait ended. That is a second schedule beside the display's,
+ * and a slightly slower one: its period is the frame time plus whatever the clock's step adds
+ * (performance.now() moves in steps of 5 us to 1 ms, and the spin ends on the first step past
+ * its mark). So the spin started a little later after each refresh, until the frame it held
+ * back missed one: measured in Chrome, a 33 ms frame every 2 to 4 s through a whole match and
+ * half of all the time between spent polling the clock at full load, for no picture.
+ *
+ * So when the wait has ended and the limiter's frame time is not yet up, its timer's mark
+ * (GAME_LIMITER_TIMER + 0x20) is moved back to one frame time ago, and its next reading ends
+ * the spin at once. Nothing else reads the mark, and the limiter writes it anew a few
+ * instructions on (timer mode 0); the reading it takes in between goes into the one-second sum
+ * behind the title bar's figures, as one frame time. The guest clock itself is left alone.
+ * Native runs wait to the limiter's own deadline instead (set_deadline below), and unattended
+ * ones advance the virtual clock by a frame, so neither comes here.
+ * MBR_LIMITER_SPIN=1 only counts and leaves the spin as it was, for comparing. */
+static unsigned long spin_waits, spin_short;
+static double spin_sum, spin_most;
+
+static void limiter_time_up(void)
+{
+    static int leave = -1;
+    if (leave < 0) { const char *e = getenv("MBR_LIMITER_SPIN"); leave = e && *e == '1'; }
+    if (!GAME_LIMITER_TIMER || !rd32(GAME_LIMITER_TIMER)) return; /* no timer, or one that has no counter */
+    const int64_t freq = (int64_t)rd64(GAME_LIMITER_TIMER + 8);
+    uint32_t fb = rd32(GAME_FRAME_TIME);
+    float ft;
+    memcpy(&ft, &fb, 4);
+    if (freq <= 0 || !(ft > 0.0f && ft < 1.0f)) return;
+    /* in ticks, rounded up and one more: the limiter compares the time as a float and wants it not below */
+    const int64_t need = (int64_t)((double)ft * (double)freq) + 2;
+    const int64_t now = (int64_t)hle_qpc(), mark = (int64_t)rd64(GAME_LIMITER_TIMER + 0x20);
+    spin_waits++;
+    if (now - mark >= need) return;
+    const double left = (double)(need - (now - mark)) / (double)freq;
+    spin_short++;
+    spin_sum += left;
+    if (left > spin_most) spin_most = left;
+    if (!leave) wr64(GAME_LIMITER_TIMER + 0x20, (uint64_t)(now - need));
+}
+
+static void pace_report(FILE *f)
+{
+    if (!spin_waits) return;
+    const char *e = getenv("MBR_LIMITER_SPIN");
+    fprintf(f, "  limiter: its frame time was not yet up after %lu of %lu waits (by %.2f ms on average, %.2f ms at most): %s\n",
+            spin_short, spin_waits, spin_short ? 1e3 * spin_sum / (double)spin_short : 0.0, 1e3 * spin_most,
+            e && *e == '1' ? "left to spin (MBR_LIMITER_SPIN=1)" : "its timer moved, no spin");
+}
+
 /* Browser: the wait is one suspension of the wasm stack, ended by the display refresh that
  * carries the next 60 Hz deadline (host_web.c). Unpaced runs do not wait, but still hand
  * the browser a turn now and then so the tab stays alive. Other fibers get the same two
@@ -780,10 +834,13 @@ static void pace(int mode)
     frame_woke = host_now();
     if (thr_slicing()) thr_yield_until(0);
     else thr_yield();
+    limiter_time_up();
 }
 #else
 #define SLICE_MARGIN 0.0015
 static double next_deadline;
+
+static void pace_report(FILE *f) { (void)f; }
 
 /* Native, real time: the wait ends when the game's own limiter will find its frame time passed,
  * read from the limiter's timer (GAME_LIMITER_TIMER: +8 the counter's frequency, +0x20 the

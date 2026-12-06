@@ -87,10 +87,10 @@ void guest_memset(uint32_t dst, uint32_t v, uint32_t n);
  * override runs with the guest stack as the caller left it ([esp] = return address)
  * and must pop the return address into cpu.ret_addr itself, like a guest `ret`.
  * Here it is the frame limiter, which hle_frame.c only watches (rt_override returns 0 and the
- * lifted routine runs). ReACT also had four hot loops with a hand-written twin
- * (docs/from-react/hle_fast.c); none here. Add addresses only together with their names in
- * game.h. */
-#define RT_IS_OVERRIDE(a) (GAME_FN_LIMITER != 0u && (a) == GAME_FN_LIMITER)
+ * lifted routine runs), and the two routines of hle_fast.c, ov_read and the archive unpacker,
+ * which are only watched as well. Add addresses only together with their names in game.h;
+ * every generated file is compiled again when this line changes. */
+#define RT_IS_OVERRIDE(a) ((a) == GAME_FN_LIMITER || (a) == GAME_FN_OV_READ || (a) == GAME_FN_UNPACK)
 int rt_override(uint32_t a); /* 0: not taken over this time, the lifted code runs */
 
 #if defined(RT_WATCH)

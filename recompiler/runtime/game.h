@@ -42,6 +42,18 @@
                                                  the end of the last wait (both 64-bit) */
 #define GAME_FRAME_TIME         0x004b2c6cu   /* float: seconds per frame */
 
+/* Two more routines at whose entry the runtime is called (hle_fast.c):
+ *   ov_read of the game's libvorbisfile. It decodes one packet of music at most per call. The
+ *   music streamer (thread 0x421530) refills a third of its 6 s buffer, 2 s of music, when the
+ *   play cursor leaves it: 0x420760 has 0x44de60 call ov_read until that much is decoded, and
+ *   only then locks the buffer, copies and unlocks. Between two calls is the one place where
+ *   that thread can be made to give way (hle_thread.c, thr_raised_point); the routine itself
+ *   always runs lifted.
+ *   The archives' byte-pair unpacker, void (dst, entry, size): the entry's packed bytes start
+ *   at entry + 0x48, its name at entry + 4. */
+#define GAME_FN_OV_READ         0x0047b8f0u
+#define GAME_FN_UNPACK          0x00431bf0u
+
 /* Game variables the runtime reads or writes. */
 #define GAME_REPLAY_MODE      0u   /* byte, logged per frame (ReACT: 0x78b605) */
 #define GAME_SCENE            0u   /* byte, logged per frame (ReACT: 0x7cae0c) */
