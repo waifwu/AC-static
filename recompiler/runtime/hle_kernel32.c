@@ -517,11 +517,24 @@ static uint32_t k_CreateFileMappingA(HleCtx *c)
  * either way. (The 65 tracks of 10.p and data00.p are 96 or 128 kbit/s throughout, with no
  * tag and at most 542 bytes that are not a frame, so the game stays far behind the line.)
  *
- * MBR_VIEW_LATE=1 tests that line on any build and clock: a view is read whole, and its
- * tail is then hidden (zeroed) and given back only as the line moves, the latest a fill may
- * ever be. A sound capture that equals the one without it shows that the game reads nothing
- * beyond the line. */
+ * That was ReACT. Act Cadenza's tracks are Ogg Vorbis (10.p), and ov_open does not read front
+ * to back: it looks for the last page of the file to learn how long the track is (0x47a0c0, in
+ * steps of 8500 bytes back from the end). With only the head in place it took the last page of
+ * the head for it, and a track of 59 s was 14 s long. The music plays on past that, but
+ * ov_time_seek refuses a loop point beyond the length, and the game's decoder (0x44de60) tries
+ * again without end. Neko Arc's stage has such a track (23.OGG, loop point 17.395 s): once it
+ * had played through, the streamer only spun, and the page hung as the fight was left, where
+ * the main thread waits for that thread to end. So the tail of a view, which holds the last
+ * page whatever its size (VIEW_TAIL), is read before MapViewOfFile returns as well. The line
+ * above holds for these tracks too: at most 6 s of buffer and 8500 bytes ahead of what has
+ * played, the closest of them stays 44,000 bytes behind it.
+ *
+ * MBR_VIEW_LATE=1 tests that line on any build and clock: a view is read whole, and all
+ * between its head and its tail is then hidden (zeroed) and given back only as the line moves,
+ * the latest a fill may ever be. A sound capture that equals the one without it shows that the
+ * game reads nothing beyond the line. */
 #define VIEW_HEAD (256u << 10)      /* read before MapViewOfFile returns */
+#define VIEW_TAIL (80u << 10)       /* and this much of its end: an Ogg page (65,307 bytes at most) and a step of 8500 */
 #define VIEW_MIN (512u << 10)       /* smaller views are read whole, as before */
 #define VIEW_RATE 40000.0           /* bytes a second */
 #define VIEW_AHEAD 4.4              /* seconds: 3.34 s of buffer and a second to spare */
@@ -631,7 +644,10 @@ static uint32_t k_MapViewOfFile(HleCtx *c)
     if (hf_seek(fd, off, 0, &pos) == 0) {
         if (behind) {
             got = hf_read_only(fd, mem, VIEW_HEAD);
-            int ticket = got == VIEW_HEAD ? hf_fill_begin(fd, mem + VIEW_HEAD, size - VIEW_HEAD) : 0;
+            int tail = got == VIEW_HEAD && hf_seek(fd, (int64_t)off + size - VIEW_TAIL, 0, &pos) == 0 &&
+                       hf_read_only(fd, mem + size - VIEW_TAIL, VIEW_TAIL) == VIEW_TAIL;
+            if (hf_seek(fd, (int64_t)off + got, 0, &pos) != 0) got = 0; /* the rest starts after the head */
+            int ticket = tail && got ? hf_fill_begin(fd, mem + VIEW_HEAD, size - VIEW_HEAD) : 0;
             if (ticket) {
                 views[views_n].mem = mem; views[views_n].size = size; views[views_n].have = VIEW_HEAD;
                 views[views_n].off = off;
@@ -639,8 +655,8 @@ static uint32_t k_MapViewOfFile(HleCtx *c)
                 views[views_n].t0 = view_now();
                 views_n++;
                 views_filled++;
-                hle_log("  view of %s: offset %08x, %u bytes at %08x (%u read, the rest in the background)\n", p->gpath, off, size,
-                        mem, got);
+                hle_log("  view of %s: offset %08x, %u bytes at %08x (%u and the last %u read, the rest in the background)\n", p->gpath,
+                        off, size, mem, got, VIEW_TAIL);
                 FTRACE("view\t%s\t%u\t%u\n", p->gpath, off, size);
                 return mem; /* the descriptor stays open until the fill ends (view_drop) */
             }
@@ -657,7 +673,7 @@ static uint32_t k_MapViewOfFile(HleCtx *c)
         uint8_t *copy = malloc(size);
         if (copy) {
             memcpy(copy, G2H(mem), size);
-            memset(G2H(mem + VIEW_HEAD), 0, size - VIEW_HEAD);
+            memset(G2H(mem + VIEW_HEAD), 0, size - VIEW_HEAD - VIEW_TAIL);
             views[views_n].mem = mem; views[views_n].size = size; views[views_n].have = VIEW_HEAD;
             views[views_n].fd = -1; views[views_n].ticket = 0; views[views_n].late = copy;
             views[views_n].t0 = view_now();

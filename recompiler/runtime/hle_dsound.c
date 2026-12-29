@@ -1130,7 +1130,11 @@ static uint32_t ds_CreateSoundBuffer(HleCtx *c)
         b->bits = bits;
         b->align = align;
         b->rate = rate;
-        b->size = bytes - bytes % align;
+        /* DirectSound rounds a size that is not whole frames up. The game asks for such sizes: it
+         * works a clip's length out in floating point (0x44de20) and about one clip in twelve comes
+         * out a byte short. It then locks as many bytes as it asked for, and if that fails it drops
+         * the buffer without releasing it, so rounding down cost the clip and its memory. */
+        b->size = (bytes + align - 1) / align * align;
         b->nframes = b->size / align;
         b->step = ((uint64_t)rate << 32) / SND_RATE;
         b->mem = hle_arena_alloc(b->size);
